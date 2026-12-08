@@ -2,8 +2,6 @@
 
 HyperCode is a high-performance, real-time collaborative engineering space that allows distributed development teams to write, edit, and execute code together seamlessly. Powered by WebSockets and the MERN stack, HyperCode eliminates collaboration friction by providing instantaneous code synchronization, active peer tracking, and an integrated deployment execution terminal.
 
-![HyperCode Core Workspace UI Banner](https://images.unsplash.com/photo-1618401471353-b98afee0b2eb?w=1200&auto=format&fit=crop&q=80)
-
 ## ✨ Core Features
 
 * **Real-Time Collaborative Editing:** Low-latency typing synchronization across distributed clients using raw WebSocket connections.
