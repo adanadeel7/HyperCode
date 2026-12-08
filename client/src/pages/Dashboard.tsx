@@ -41,6 +41,7 @@ interface User {
   email: string;
   isEmailVerified: boolean;
   isTwoFactorEnabled?: boolean;
+  hasPassword?: boolean;
   editorSettings ?: { 
          theme: string;
         fontSize: number;
@@ -220,6 +221,11 @@ function Dashboard() {
   const [isToggling2FA, setIsToggling2FA] = useState<boolean>(false);
   const [show2FAModal, setShow2FAModal] = useState<boolean>(false)
   const handleToggle2FA = async () => {
+    if (user?.hasPassword === false) {
+      toast("Your 2FA is managed directly through your Google account.");
+      return;
+    }
+
     if (!user?.isEmailVerified) {
       toast.error("Please verify your email address before enabling 2FA.");
       return;
@@ -428,38 +434,50 @@ function Dashboard() {
                     </label>
                     <span
                       className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
-                        user?.isTwoFactorEnabled
+                        user?.hasPassword === false
+                          ? "bg-slate-500/10 text-slate-600 dark:text-slate-300 border border-slate-500/30"
+                          : user?.isTwoFactorEnabled
                           ? "bg-cyan-500/10 dark:bg-[#00dce5]/10 text-cyan-600 dark:text-[#00dce5] border border-cyan-500/30 dark:border-[#00dce5]/30"
                           : "bg-red-500/10 text-red-500 dark:text-red-400 border border-red-500/30"
                       }`}
                     >
-                      {user?.isTwoFactorEnabled ? "ENABLED" : "DISABLED"}
+                      {user?.hasPassword === false
+                        ? "GOOGLE"
+                        : user?.isTwoFactorEnabled
+                        ? "ENABLED"
+                        : "DISABLED"}
                     </span>
                   </div>
 
-                  <button
-                    onClick={handleToggle2FA}
-                    disabled={isToggling2FA}
-                    className={`w-full flex items-center justify-center gap-2 p-3 rounded-lg border text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
-                      user?.isTwoFactorEnabled
-                        ? "border-red-500/30 bg-red-500/10 text-red-500 dark:text-red-400 hover:bg-red-500 hover:text-white"
-                        : "border-cyan-500/40 dark:border-[#00dce5]/40 bg-cyan-500/10 dark:bg-[#00dce5]/10 text-cyan-600 dark:text-[#00dce5] hover:bg-[#00dce5] hover:text-[#003739]"
-                    }`}
-                  >
-                    {user?.isTwoFactorEnabled ? (
-                      <>
-                        <ShieldAlert className="w-4 h-4" />
-                        {isToggling2FA ? "Updating..." : "Disable 2FA"}
-                      </>
-                    ) : (
-                      <>
-                        <ShieldCheck className="w-4 h-4" />
-                        {isToggling2FA
-                          ? "Updating..."
-                          : "Enable 2FA (Email OTP)"}
-                      </>
-                    )}
-                  </button>
+                  {user?.hasPassword === false ? (
+                    <p className="text-xs text-slate-500 dark:text-[#808e93] leading-relaxed">
+                      Signed in with Google. Your 2FA is managed directly by your Google account security settings.
+                    </p>
+                  ) : (
+                    <button
+                      onClick={handleToggle2FA}
+                      disabled={isToggling2FA}
+                      className={`w-full flex items-center justify-center gap-2 p-3 rounded-lg border text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
+                        user?.isTwoFactorEnabled
+                          ? "border-red-500/30 bg-red-500/10 text-red-500 dark:text-red-400 hover:bg-red-500 hover:text-white"
+                          : "border-cyan-500/40 dark:border-[#00dce5]/40 bg-cyan-500/10 dark:bg-[#00dce5]/10 text-cyan-600 dark:text-[#00dce5] hover:bg-[#00dce5] hover:text-[#003739]"
+                      }`}
+                    >
+                      {user?.isTwoFactorEnabled ? (
+                        <>
+                          <ShieldAlert className="w-4 h-4" />
+                          {isToggling2FA ? "Updating..." : "Disable 2FA"}
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck className="w-4 h-4" />
+                          {isToggling2FA
+                            ? "Updating..."
+                            : "Enable 2FA (Email OTP)"}
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
               </div>
             </section>

@@ -107,7 +107,7 @@ async function registerUser(req: Request, res: Response) {
       success: true,
       requiresVerification: true,
       message:
-        "Registration successful! A verification link has been sent to your email. Please verify your email before logging in.",
+        "Registration successful! A verification link has been sent to your email. You can log in now and verify from your Dashboard.",
       email: user.email,
     });
   } catch (error) {
@@ -297,15 +297,7 @@ async function loginUser(req: Request, res: Response) {
       });
     }
 
-    if (!user.isEmailVerified) {
-      return res.status(403).json({
-        message: "Please verify your email address before logging in.",
-        isEmailVerified: false,
-        email: user.email,
-      });
-    }
-
-    if (user.isTwoFactorEnabled) {
+    if (user.isTwoFactorEnabled && user.isEmailVerified) {
       const otp = crypto.randomInt(100000, 1000000).toString();
       const salt = await bcrypt.genSalt(10);
       user.twoFactorOtp = await bcrypt.hash(otp, salt);
@@ -349,8 +341,9 @@ async function loginUser(req: Request, res: Response) {
         _id: user._id,
         email: user.email,
         name: user.name,
-        isEmailVerified: user.isEmailVerified,
-        isTwoFactorEnabled: user.isTwoFactorEnabled,
+        isEmailVerified: Boolean(user.isEmailVerified),
+        isTwoFactorEnabled: Boolean(user.isTwoFactorEnabled),
+        hasPassword: Boolean(user.password),
         editorSettings: user.editorSettings,
       },
     });
@@ -433,8 +426,9 @@ async function verifyTwoFactorOTP(req: Request, res: Response) {
         _id: user._id,
         email: user.email,
         name: user.name,
-        isEmailVerified: user.isEmailVerified,
-        isTwoFactorEnabled: user.isTwoFactorEnabled,
+        isEmailVerified: Boolean(user.isEmailVerified),
+        isTwoFactorEnabled: Boolean(user.isTwoFactorEnabled),
+        hasPassword: Boolean(user.password),
         editorSettings: user.editorSettings,
       },
     });
@@ -448,14 +442,8 @@ async function verifyTwoFactorOTP(req: Request, res: Response) {
 async function toggleTwoFactor(req: Request, res: Response) {
   try {
     const userId = req.user?._id;
-
     const { password } = req.body;
 
-    if (!password) {
-      return res.status(400).json({
-        message: "Password confirmation required",
-      });
-    }
     if (!userId) {
       return res.status(401).json({ message: "Authentication required" });
     }
@@ -465,20 +453,31 @@ async function toggleTwoFactor(req: Request, res: Response) {
       return res.status(404).json({ message: "User not found" });
     }
 
-    const UserPassword = user.password;
-
-    if (!UserPassword) {
-      return res.status(400).json({
-        message: "Password confirmation is not available for Google accounts.",
+    if (!user.isEmailVerified) {
+      return res.status(403).json({
+        message: "Please verify your email address before managing 2FA.",
       });
     }
 
-    const isMatch = await bcrypt.compare(password, UserPassword);
+    const userPassword = user.password;
+    if (!userPassword) {
+      return res.status(400).json({
+        message: "2FA is managed by Google for Google-only accounts.",
+      });
+    }
+
+    if (!password) {
+      return res.status(400).json({
+        message: "Password confirmation required",
+      });
+    }
+
+    const isMatch = await bcrypt.compare(password, userPassword);
     if (!isMatch) {
       return res.status(401).json({ message: "Incorrect password" });
     }
 
-    user.isTwoFactorEnabled = !user.isTwoFactorEnabled;
+    user.isTwoFactorEnabled = !Boolean(user.isTwoFactorEnabled);
     await user.save();
 
     return res.status(200).json({
@@ -495,24 +494,38 @@ async function toggleTwoFactor(req: Request, res: Response) {
   }
 }
 
-async function getCurrentUser(req : Request, res : Response) {
-  const user = req.user
+async function getCurrentUser(req: Request, res: Response) {
+  try {
+    const user = req.user;
 
-  if (!user) {
-    return res.status(401).json({message : "User not found"})
-  }
-
-  return res.status(200).json({
-    success : true,
-    user : {
-      _id : user._id,
-      name : user.name,
-      email : user.email,
-    isEmailVerified : user.isEmailVerified,
-    isTwoFactorEnabled : user.isTwoFactorEnabled,
-    editorSettings : user.editorSettings
+    if (!user) {
+      return res.status(401).json({ message: "User not found" });
     }
-  })
+
+    const hasPassword = Boolean(
+      await User.exists({
+        _id: user._id,
+        password: { $exists: true, $nin: [null, ""] },
+      })
+    );
+
+    return res.status(200).json({
+      success: true,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        isEmailVerified: Boolean(user.isEmailVerified),
+        isTwoFactorEnabled: Boolean(user.isTwoFactorEnabled),
+        hasPassword,
+        editorSettings: user.editorSettings,
+      },
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to fetch user";
+    return res.status(500).json({ message });
+  }
 }
 
 
