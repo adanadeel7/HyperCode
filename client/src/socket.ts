@@ -1,24 +1,28 @@
 import { io } from "socket.io-client";
-
-const isLocalhost = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
-const backendUrl = import.meta.env.VITE_BACKEND_URL || (isLocalhost ? "http://localhost:8000" : "https://hypercode-18ib.onrender.com");
-
-interface SocketOptions { 
-    'force new connection': boolean;
-    reconnectionAttempts: number; 
-    timeout: number;
-    transports: string[];
-    withCredentials: boolean;
-}
+import { apiBaseUrl, backendDirectUrl } from "./config/api";
 
 export const initSocket = async () => {
-    const options : SocketOptions = { 
-        'force new connection': true, 
-        reconnectionAttempts: Infinity, 
-        timeout: 10000, 
-        transports: ['websocket', 'polling'],
-        withCredentials: true,
-    };
+    let token: string | undefined;
+    try {
+        const res = await fetch(`${apiBaseUrl}/api/auth/socket-token`, {
+            credentials: "include",
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (typeof data?.token === "string") {
+                token = data.token;
+            }
+        }
+    } catch (err) {
+        console.error("Failed to fetch socket handshake token:", err);
+    }
 
-    return io(backendUrl, options);
+    return io(backendDirectUrl, {
+        forceNew: true,
+        reconnectionAttempts: Infinity,
+        timeout: 10000,
+        transports: ["websocket", "polling"],
+        withCredentials: true,
+        auth: token ? { token } : undefined,
+    });
 };

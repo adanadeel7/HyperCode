@@ -7,6 +7,8 @@ import {
   sendMyVerificationEmail,
   logoutUser, 
   googleAuthCallback,
+  exchangeGoogleCode,
+  getSocketToken,
   verifyTwoFactorOTP,
   toggleTwoFactor,
   getCurrentUser,
@@ -62,6 +64,8 @@ router.get('/google/callback', (req, res, next) => {
     passport.authenticate('google', { session: false, failureRedirect })(req, res, next);
 }, googleAuthCallback);
 
+router.post("/google/exchange", authLimiter, exchangeGoogleCode);
+router.get("/socket-token", protect, getSocketToken);
 router.get("/verify-email", verifyEmail);
 router.post("/send-verification", authLimiter, protect, sendMyVerificationEmail);
 router.post("/resend-verification", authLimiter, resendVerificationEmail);

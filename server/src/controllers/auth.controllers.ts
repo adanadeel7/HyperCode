@@ -24,6 +24,19 @@ function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+// Short-lived, single-use OAuth exchange codes (60s TTL) so the frontend can
+// exchange the code over its same-origin /api proxy and receive a first-party httpOnly cookie.
+const oauthExchangeCodes = new Map<string, { userId: string; expiresAt: number }>();
+
+function cleanupExpiredOAuthCodes() {
+  const now = Date.now();
+  for (const [key, value] of oauthExchangeCodes.entries()) {
+    if (value.expiresAt <= now) {
+      oauthExchangeCodes.delete(key);
+    }
+  }
+}
+
 const isProd =
   process.env.NODE_ENV === "production" || Boolean(process.env.RENDER);
 
@@ -568,10 +581,81 @@ function googleAuthCallback(req: Request, res: Response) {
 
     res.cookie("token", token, cookieOptions);
 
-    return res.redirect(`${frontendUrl}/?login=google`);
+    // Issue a single-use 60-second exchange code so cross-domain deployments (Vercel -> Render)
+    // can set a first-party httpOnly cookie through the same-origin /api proxy.
+    cleanupExpiredOAuthCodes();
+    const exchangeCode = crypto.randomBytes(32).toString("hex");
+    oauthExchangeCodes.set(hashToken(exchangeCode), {
+      userId: user._id.toString(),
+      expiresAt: Date.now() + 60 * 1000,
+    });
+
+    return res.redirect(`${frontendUrl}/?login=google&code=${encodeURIComponent(exchangeCode)}`);
   } catch (error) {
     console.error("googleAuthCallback exception:", error);
     return res.redirect(`${frontendUrl}/login?error=oauth_callback_exception`);
+  }
+}
+
+async function exchangeGoogleCode(req: Request, res: Response) {
+  try {
+    const { code } = req.body;
+    if (!code || typeof code !== "string") {
+      return res.status(400).json({ message: "Missing OAuth exchange code" });
+    }
+
+    cleanupExpiredOAuthCodes();
+    const hashedCode = hashToken(code);
+    const entry = oauthExchangeCodes.get(hashedCode);
+    // Single-use: delete immediately regardless of validity
+    oauthExchangeCodes.delete(hashedCode);
+
+    if (!entry || entry.expiresAt <= Date.now()) {
+      return res.status(401).json({ message: "OAuth code is invalid or expired" });
+    }
+
+    const user = await User.findById(entry.userId);
+    if (!user) {
+      return res.status(401).json({ message: "User not found" });
+    }
+
+    const token = jwt.sign({ id: user._id }, jwt_secret, { expiresIn: "7d" });
+    res.cookie("token", token, cookieOptions);
+
+    return res.status(200).json({
+      success: true,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        isEmailVerified: Boolean(user.isEmailVerified),
+        isTwoFactorEnabled: Boolean(user.isTwoFactorEnabled),
+        hasPassword: Boolean(user.password),
+        editorSettings: user.editorSettings,
+      },
+    });
+  } catch (error) {
+    console.error("Google OAuth code exchange failed:", error);
+    return res.status(500).json({ message: "Failed to complete Google sign-in" });
+  }
+}
+
+async function getSocketToken(req: Request, res: Response) {
+  try {
+    if (!req.user?._id) {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    const socketToken = jwt.sign(
+      { id: req.user._id, purpose: "socket" },
+      jwt_secret,
+      { expiresIn: "60s" }
+    );
+
+    return res.status(200).json({ success: true, token: socketToken });
+  } catch (error) {
+    console.error("Failed to mint socket token:", error);
+    return res.status(500).json({ message: "Failed to initialize realtime session" });
   }
 }
 
@@ -619,6 +703,8 @@ export {
   loginUser,
   logoutUser,
   googleAuthCallback,
+  exchangeGoogleCode,
+  getSocketToken,
   verifyEmail,
   resendVerificationEmail,
   verifyTwoFactorOTP,

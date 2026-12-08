@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import PasswordConfirmModal from "../components/PasswordConfirmModal";
+import { apiBaseUrl } from "../config/api";
 
 
 interface ApiResponse {
@@ -55,8 +56,7 @@ interface AuthContextType {
   setUser: React.Dispatch<React.SetStateAction<User | null>>;
 }
 
-const isLocalhost = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
-const backendUrl = import.meta.env.VITE_BACKEND_URL || (isLocalhost ? "http://localhost:8000" : "https://hypercode-18ib.onrender.com");
+const backendUrl = apiBaseUrl;
 
 function Dashboard() {
   const { user, setUser } = useAuth() as AuthContextType;

@@ -1,12 +1,7 @@
 import { createContext, useContext, useState, useCallback, useEffect, ReactNode } from "react";
+import { apiBaseUrl } from "../config/api";
 
-const isLocalhost =
-  typeof window !== "undefined" &&
-  (window.location.hostname === "localhost" ||
-    window.location.hostname === "127.0.0.1");
-const backendUrl =
-  import.meta.env.VITE_BACKEND_URL ||
-  (isLocalhost ? "http://localhost:8000" : "https://hypercode-18ib.onrender.com");
+const backendUrl = apiBaseUrl;
 
 interface User { 
     id?: string;

@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/authContext";
 import axios from 'axios';
+import { apiBaseUrl, backendDirectUrl } from "../config/api";
 
 
 interface User {
@@ -32,8 +33,7 @@ interface AuthResponse {
   email?: string;
 }
 
-const isLocalhost = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
-const backendUrl = import.meta.env.VITE_BACKEND_URL || (isLocalhost ? "http://localhost:8000" : "https://hypercode-18ib.onrender.com");
+const backendUrl = apiBaseUrl;
 
 function Login() {
   const [isRegister, setIsRegister] = useState<boolean>(false);
@@ -73,25 +73,32 @@ function Login() {
     }
 
     if (login === "google") {
+      const code = urlParams.get("code");
       (async () => {
         try {
-          const response = await axios.get(`${backendUrl}/api/auth/me`, {
-            withCredentials : true
-          })
+          const response = code
+            ? await axios.post(
+                `${backendUrl}/api/auth/google/exchange`,
+                { code },
+                { withCredentials: true }
+              )
+            : await axios.get(`${backendUrl}/api/auth/me`, {
+                withCredentials: true,
+              });
 
-          const userData = response.data.user
+          const userData = response.data.user;
 
-          if(!userData) {
-            throw Error("Invalid User")
+          if (!userData) {
+            throw Error("Invalid User");
           }
 
-          setUser(userData)
-          toast.success("Logged in with Google!")
-          navigate("/room", { replace : true})
+          setUser(userData);
+          toast.success("Logged in with Google!");
+          navigate("/room", { replace: true });
         } catch (err) {
-          console.error("failed to fetch current user after google login:", err)
-          toast.error("Failed to complete Google sign-in")
-          navigate("/",{replace : true})
+          console.error("failed to fetch current user after google login:", err);
+          toast.error("Failed to complete Google sign-in");
+          navigate("/", { replace: true });
         }
       })();
     }
@@ -402,7 +409,7 @@ function Login() {
                   type="button"
                   onClick={() => {
                     const origin = encodeURIComponent(window.location.origin);
-                    window.location.href = `${backendUrl}/api/auth/google?origin=${origin}`;
+                    window.location.href = `${backendDirectUrl}/api/auth/google?origin=${origin}`;
                   }}
                   className="flex items-center justify-center w-full bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-[#3a494a]/50 text-slate-900 dark:text-[#cbdfe2] py-2.5 rounded transition-all cursor-pointer font-editor text-[14px]"
                 >

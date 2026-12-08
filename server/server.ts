@@ -81,11 +81,15 @@ interface AuthenticatedSocket extends Socket {
     };
 }
 
-// Verify JWT cookie on every Socket.IO connection before allowing any events
+// Verify JWT (httpOnly cookie or short-lived handshake token) on every Socket.IO connection
 io.use(async (socket: AuthenticatedSocket, next) => {
     try {
         const cookies = parseCookies(socket.handshake.headers.cookie);
-        const token = cookies.token;
+        const authToken =
+            typeof socket.handshake.auth?.token === "string"
+                ? socket.handshake.auth.token
+                : undefined;
+        const token = cookies.token || authToken;
 
         if (!token) {
             return next(new Error("Authentication required"));
