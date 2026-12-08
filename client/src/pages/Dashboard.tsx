@@ -69,15 +69,6 @@ function Dashboard() {
   const [recentRooms, setRecentRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
-  const getAuthHeaders = (extra: Record<string, string> = {}) => {
-    const token = localStorage.getItem("token");
-    const headers: Record<string, string> = { ...extra };
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-    return headers;
-  };
-
   useEffect(() => {
     if (!glowRef.current) return;
     const xTo = gsap.quickTo(glowRef.current, "x", {
@@ -103,11 +94,9 @@ function Dashboard() {
       try {
         const response = await fetch(`${backendUrl}/api/rooms`, {
           credentials: "include",
-          headers: getAuthHeaders(),
         });
 
         if (response.status === 401) {
-          localStorage.removeItem("token");
           localStorage.removeItem("user");
           setUser(null);
           toast.error("Session expired, please log in.");
@@ -131,7 +120,6 @@ function Dashboard() {
   }, [navigate, setUser]);
 
   const handleCreateRoom = async () => {
-    const generatedId = Math.random().toString(36).substring(2, 9);
     const roomName = prompt(
       "Enter a name for your workspace:",
       "Untitled Workspace",
@@ -142,16 +130,16 @@ function Dashboard() {
       const response = await fetch(`${backendUrl}/api/rooms`, {
         method: "POST",
         credentials: "include",
-        headers: getAuthHeaders({
+        headers: {
           "Content-Type": "application/json",
-        }),
-        body: JSON.stringify({ roomId: generatedId, name: roomName }),
+        },
+        body: JSON.stringify({ name: roomName.trim() || "Untitled Workspace" }),
       });
-      const data = (await response.json()) as ApiResponse;
-      if (response.ok && data.success) {
+      const data = (await response.json()) as ApiResponse & { room?: Room };
+      if (response.ok && data.success && data.room?.roomId) {
         toast.success("Workspace created!");
-        navigate(`/editor/${generatedId}`, {
-          state: { userName: user?.name || "Developer", room: generatedId },
+        navigate(`/editor/${data.room.roomId}`, {
+          state: { userName: user?.name || "Developer", room: data.room.roomId },
         });
       } else {
         toast.error(data.message || "Failed to create workspace");
@@ -186,7 +174,6 @@ function Dashboard() {
         const response = await fetch(`${backendUrl}/api/rooms/${roomId}`, {
           method: "DELETE",
           credentials: "include",
-          headers: getAuthHeaders(),
         });
         const data = (await response.json()) as ApiResponse;
 
@@ -241,9 +228,9 @@ function Dashboard() {
       const res = await fetch (`${backendUrl}/api/auth/2fa/toggle`, {
         method : "POST",
         credentials : "include",
-        headers : getAuthHeaders({
+        headers : {
           "Content-Type" : "application/json",
-        }),
+        },
         body : JSON.stringify({password}),
       });
 
@@ -280,9 +267,9 @@ function Dashboard() {
       const res = await fetch(`${backendUrl}/api/auth/send-verification`, {
         method: "POST",
         credentials: "include",
-        headers: getAuthHeaders({
+        headers: {
           "Content-Type": "application/json",
-        }),
+        },
       });
       const data = await res.json();
       if (res.ok && data.success) {

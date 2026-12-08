@@ -1,4 +1,5 @@
 import express from "express" 
+import helmet from "helmet";
 import compilerRouter from "./routes/compiler.routes.js"
 import cors from "cors"; 
 import authRouter from "./routes/auth.routes.js";
@@ -10,6 +11,7 @@ import './config/passport.js';
 const app = express();
 
 app.set("trust proxy", 1);
+app.use(helmet());
 
 app.use(cors({
     origin: (origin, callback) => {
@@ -38,7 +40,7 @@ app.use(cors({
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     credentials: true, 
 }));
-app.use(express.json());
+app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
 app.use(passport.initialize());
 
@@ -60,9 +62,10 @@ app.use("/api", compilerRouter);
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
     console.error("Unhandled Server Error:", err);
     const status = err.status || err.statusCode || 500;
+    const message = status >= 500 ? "Internal Server Error" : (err.message || "Request failed");
     res.status(status).json({
         success: false,
-        message: err.message || "Internal Server Error"
+        message
     });
 });
 

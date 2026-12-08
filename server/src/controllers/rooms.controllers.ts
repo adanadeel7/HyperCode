@@ -1,7 +1,9 @@
+import crypto from "crypto";
 import { Request, Response } from "express";
 import { Room } from "../models/Room.models.js";
+import { createRoomSchema } from "../schema/auth.schema.js";
 
-async function getRooms(req : Request ,res : Response) {
+async function getRooms(req: Request, res: Response) {
     const userid = req.user?._id;
     if (!userid) {
         return res.status(401).json({ success: false, message: "User authentication required" });
@@ -17,36 +19,40 @@ async function getRooms(req : Request ,res : Response) {
 
         res.json({ success: true, rooms });
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        res.status(500).json({ success: false, message });
+        console.error("Failed to fetch rooms:", error);
+        res.status(500).json({ success: false, message: "Failed to load workspaces" });
     }
-    
 }
 
-
-async function createRooms(req : Request, res:Response) { 
+async function createRooms(req: Request, res: Response) {
     try {
         if (!req.user) {
             return res.status(401).json({ success: false, message: "Not authorized" });
         }
 
-        const { roomId, name } = req.body;
+        const parseResult = createRoomSchema.safeParse(req.body);
+        if (!parseResult.success) {
+            const errorMessage = parseResult.error.issues[0]?.message || "Invalid workspace input";
+            return res.status(400).json({ success: false, message: errorMessage });
+        }
+
+        const roomId = crypto.randomUUID();
+        const name = parseResult.data.name || "Untitled Workspace";
 
         const newRoom = await Room.create({
             roomId,
-            name: name || "Untitled Workspace",
+            name,
             owner: req.user._id
         });
 
         res.status(201).json({ success: true, room: newRoom });
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        res.status(500).json({ success: false, message });
+        console.error("Failed to create room:", error);
+        res.status(500).json({ success: false, message: "Failed to create workspace" });
     }
 }
 
-
-async function deleteRoom(req : Request, res:Response) { 
+async function deleteRoom(req: Request, res: Response) {
     try {
         const { roomId } = req.params;
         if (!roomId) {
@@ -66,10 +72,9 @@ async function deleteRoom(req : Request, res:Response) {
         await Room.deleteOne({ roomId });
         res.json({ success: true, message: "Workspace deleted successfully" });
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        res.status(500).json({ success: false, message });
+        console.error("Failed to delete room:", error);
+        res.status(500).json({ success: false, message: "Failed to delete workspace" });
     }
 }
 
-
-export {createRooms,getRooms,deleteRoom}
+export { createRooms, getRooms, deleteRoom };

@@ -5,19 +5,19 @@ const backendUrl = import.meta.env.VITE_BACKEND_URL || (isLocalhost ? "http://lo
 
 interface SocketOptions { 
     'force new connection': boolean;
-  reconnectionAttempts: number; 
-  timeout: number;
-  transports: string[];
+    reconnectionAttempts: number; 
+    timeout: number;
+    transports: string[];
+    withCredentials: boolean;
 }
-
-
 
 export const initSocket = async () => {
     const options : SocketOptions = { 
         'force new connection': true, 
         reconnectionAttempts: Infinity, 
         timeout: 10000, 
-        transports: ['websocket']
+        transports: ['websocket', 'polling'],
+        withCredentials: true,
     };
 
     return io(backendUrl, options);

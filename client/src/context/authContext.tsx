@@ -71,15 +71,8 @@ function AuthProvider({children} : AuthProviderProps) {
 
         const syncUser = async () => {
             try {
-                const token = localStorage.getItem("token");
-                const headers: Record<string, string> = {};
-                if (token) {
-                    headers["Authorization"] = `Bearer ${token}`;
-                }
-
                 const res = await fetch(`${backendUrl}/api/auth/me`, {
                     credentials: "include",
-                    headers,
                 });
 
                 if (!isMounted) return;

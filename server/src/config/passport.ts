@@ -18,25 +18,46 @@ passport.use(
     }, 
     async (accessToken: string, refreshToken: string, profile: any, done: any) => {
         try {
-            const email = profile.emails && profile.emails[0] ? profile.emails[0].value : "";
+            const primaryEmail = profile.emails && profile.emails[0];
+            const rawEmail = primaryEmail ? primaryEmail.value : "";
+            const isGoogleEmailVerified =
+                primaryEmail?.verified === true || profile._json?.email_verified === true;
 
-            if (!email) {
+            if (!rawEmail) {
                 return done(new Error("No email found in Google profile"), undefined);
             }
 
-            let user = await User.findOne({ email: email });
-            
+            if (!isGoogleEmailVerified) {
+                return done(null, false, { message: "Google email address is not verified." });
+            }
+
+            const email = String(rawEmail).toLowerCase().trim();
+
+            // 1. Fast path: returning Google user matched by googleId
+            let user = await User.findOne({ googleId: profile.id });
             if (user) {
-                if (!user.googleId) {
-                    user.googleId = profile.id;
-                    await user.save();
+                return done(null, user);
+            }
+
+            // 2. Check if an account already exists with this email
+            user = await User.findOne({ email });
+
+            if (user) {
+                // Never silently link Google OAuth onto an unverified email/password account
+                if (!user.isEmailVerified) {
+                    return done(null, false, {
+                        message: "An unverified account with this email already exists. Please verify your email first.",
+                    });
                 }
-            } else { 
+
+                user.googleId = profile.id;
+                await user.save();
+            } else {
                 user = await User.create({
-                    name: profile.displayName || (profile.name ? `${profile.name.givenName || ""} ${profile.name.familyName || ""}`.trim() : "") || email.split("@")[0] || "User", 
-                    email: email, 
+                    name: profile.displayName || (profile.name ? `${profile.name.givenName || ""} ${profile.name.familyName || ""}`.trim() : "") || email.split("@")[0] || "User",
+                    email,
                     googleId: profile.id,
-                    isEmailVerified : true, 
+                    isEmailVerified: true,
                 });
             }
 

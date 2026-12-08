@@ -63,7 +63,7 @@ router.get('/google/callback', (req, res, next) => {
 }, googleAuthCallback);
 
 router.get("/verify-email", verifyEmail);
-router.post("/send-verification", protect, sendMyVerificationEmail);
+router.post("/send-verification", authLimiter, protect, sendMyVerificationEmail);
 router.post("/resend-verification", authLimiter, resendVerificationEmail);
 router.post("/2fa/verify", otpLimiter, verifyTwoFactorOTP);
 router.post("/2fa/toggle", protect, toggleTwoFactor);

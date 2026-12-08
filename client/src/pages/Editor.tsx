@@ -51,7 +51,8 @@ function Editor() {
   const headerRef = useRef<HTMLElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const mainWorkspaceRef = useRef<HTMLElement>(null);
-  const socketRef = useRef<SocketInstance | null>(null); 
+  const socketRef = useRef<SocketInstance | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement>(null);
 
   const { id } = useParams<{ id: string }>(); 
   const location = useLocation();
@@ -85,16 +86,10 @@ function Editor() {
   const persistEditorSettings = async (settings: { theme: string; fontSize: number; wordWrap: boolean; minimap: boolean }): Promise<boolean> => {
     setIsSavingSettings(true);
     try {
-      const token = localStorage.getItem("token");
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-      }
-
       const res = await fetch(`${backendUrl}/api/auth/settings`, {
         method: "PATCH",
         credentials: "include",
-        headers,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings),
       });
       const data = await res.json();
@@ -190,6 +185,12 @@ function Editor() {
           setTerminalLogs((p) => [...p, "[Error]: Dynamic system synchronization fallback failing."]);
         }
       }
+
+      socketRef.current.on("room-error", ({ message }: { message: string }) => {
+        if (!isMounted) return;
+        toast.error(message || "Unable to access this workspace.");
+        navigate("/room", { replace: true });
+      });
 
       socketRef.current.emit("join-room", { 
         roomId, 
@@ -387,18 +388,12 @@ function Editor() {
     setTerminalLogs((prev) => [...prev, `[Running]: Executing compiler engine for ${activeFile}...`]);
     
     try {
-      const token = localStorage.getItem("token");
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-      }
-
       const response = await fetch(`${backendUrl}/api/execute`, {
         method: "POST",
         credentials: "include",
-        headers,
+        headers: {
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({ code, filename: activeFile }),
       });
 
@@ -426,7 +421,7 @@ function Editor() {
       <!DOCTYPE html>
       <html>
         <head>
-          <style>${cssFile.content}</style>
+          <style>${cssFile.content.replace(/<\/style>/gi, "<\\/style>")}</style>
         </head>
         <body style="background-color: #ffffff; color: #1a202c; padding: 16px; font-family: sans-serif;">
           ${htmlFile.content}
@@ -439,7 +434,7 @@ function Editor() {
               window.parent.postMessage({ type: 'CONSOLE_ERROR', data: message }, '*');
             };
             try {
-              ${jsFile.content}
+              ${jsFile.content.replace(/<\/script>/gi, "<\\/script>")}
             } catch(err) {
               console.error(err.message);
             }
@@ -451,11 +446,14 @@ function Editor() {
 
   useEffect(() => {
     const handlePreviewMessages = (event: MessageEvent) => {
+      if (!previewIframeRef.current || event.source !== previewIframeRef.current.contentWindow) {
+        return;
+      }
       if (event.data && event.data.type === 'CONSOLE_LOG') {
-        setTerminalLogs(prev => [...prev, `[Iframe Preview Console]: ${event.data.data}`]);
+        setTerminalLogs(prev => [...prev, `[Iframe Preview Console]: ${String(event.data.data ?? "")}`]);
       }
       if (event.data && event.data.type === 'CONSOLE_ERROR') {
-        setTerminalLogs(prev => [...prev, `[Iframe Preview Error]: ${event.data.data}`]);
+        setTerminalLogs(prev => [...prev, `[Iframe Preview Error]: ${String(event.data.data ?? "")}`]);
       }
     };
     window.addEventListener('message', handlePreviewMessages);
@@ -642,6 +640,7 @@ function Editor() {
                     <span className="text-[10px] uppercase font-bold text-[#718096] tracking-wider font-mono">Live Web Preview</span>
                   </div>
                   <iframe 
+                    ref={previewIframeRef}
                     title="Live Web Preview Frame"
                     srcDoc={getHtmlPreviewDoc()}
                     className="flex-1 w-full border-none bg-white"

@@ -1,11 +1,12 @@
 import dotenv from "dotenv";
 import http from "http";
 import path from "path";
-import { Server } from "socket.io";
+import jwt from "jsonwebtoken";
+import { Server, Socket } from "socket.io";
 import app from "./src/app.js";
 import connectDB from "./src/config/db.js"; 
 import { Room } from "./src/models/Room.models.js";
-import router from "./src/routes/auth.routes.js";
+import { User } from "./src/models/Users.models.js";
 
 dotenv.config();
 const Port = process.env.PORT || 8000;
@@ -42,8 +43,75 @@ function sanitizeFilename(filename: unknown): string {
     return path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, "").trim();
 }
 
-const userSocketMap: Record<string, { roomId: string; userName: string }> = {};
+function parseCookies(cookieHeader?: string): Record<string, string> {
+    const cookies: Record<string, string> = {};
+    if (!cookieHeader) return cookies;
+
+    for (const pair of cookieHeader.split(";")) {
+        const idx = pair.indexOf("=");
+        if (idx === -1) continue;
+        const key = pair.slice(0, idx).trim();
+        const val = pair.slice(idx + 1).trim();
+        if (key) {
+            cookies[key] = decodeURIComponent(val);
+        }
+    }
+    return cookies;
+}
+
+interface AuthenticatedSocketUser {
+    id: string;
+    name: string;
+    email: string;
+}
+
+interface AuthenticatedSocket extends Socket {
+    data: {
+        user?: AuthenticatedSocketUser;
+    };
+}
+
+// Verify JWT cookie on every Socket.IO connection before allowing any events
+io.use(async (socket: AuthenticatedSocket, next) => {
+    try {
+        const cookies = parseCookies(socket.handshake.headers.cookie);
+        const token = cookies.token;
+
+        if (!token) {
+            return next(new Error("Authentication required"));
+        }
+
+        const jwtSecret = process.env.JWT_SECRET;
+        if (!jwtSecret) {
+            return next(new Error("Server authentication configuration error"));
+        }
+
+        const decoded = jwt.verify(token, jwtSecret) as { id: string };
+        const user = await User.findById(decoded.id).select("_id name email");
+
+        if (!user) {
+            return next(new Error("Authentication failed: user not found"));
+        }
+
+        socket.data.user = {
+            id: user._id.toString(),
+            name: user.name,
+            email: user.email,
+        };
+
+        return next();
+    } catch (err) {
+        return next(new Error("Authentication failed: invalid or expired token"));
+    }
+});
+
+const userSocketMap: Record<string, { roomId: string; userName: string; userId: string }> = {};
 const saveTimeouts: Record<string, NodeJS.Timeout> = {};
+
+function isAuthorizedInRoom(socket: AuthenticatedSocket, roomId: unknown): roomId is string {
+    if (typeof roomId !== "string" || !roomId.trim()) return false;
+    return socket.rooms.has(roomId) && userSocketMap[socket.id]?.roomId === roomId;
+}
 
 function getAllConnectedClients(roomId: string) {
     return Array.from(io.sockets.adapter.rooms.get(roomId) || []).map((socketId) => {
@@ -54,55 +122,80 @@ function getAllConnectedClients(roomId: string) {
     });
 }
 
-io.on('connection', (socket: any) => {
-    console.log(`Socket Connected:`, socket.id);
+io.on('connection', (socket: AuthenticatedSocket) => {
+    const authUser = socket.data.user;
+    if (!authUser) {
+        socket.disconnect(true);
+        return;
+    }
 
-    socket.on("join-room", async ({ roomId, currentUserName }: { roomId: string; currentUserName: string }) => {
-        userSocketMap[socket.id] = { roomId, userName: currentUserName };
-        socket.join(roomId);
+    console.log(`Authenticated Socket Connected: ${socket.id} (${authUser.email})`);
 
-        let roomData = null;
+    socket.on("join-room", async ({ roomId }: { roomId: string }) => {
+        if (typeof roomId !== "string" || !roomId.trim()) {
+            socket.emit("room-error", { message: "Invalid room ID." });
+            return;
+        }
+
         const defaultCode = `// Welcome to your persistent HyperCode workspace\nfunction init() {\n  console.log("Ready.");\n}\ninit();`;
-        
+
         try {
-            roomData = await Room.findOne({ roomId });
+            const roomData = await Room.findOne({ roomId });
+
             if (!roomData) {
-                roomData = await Room.create({ 
-                    roomId,
-                    files: [{ name: "main.js", content: defaultCode, language: "javascript" }],
-                    activeFile: "main.js"
+                socket.emit("room-error", { message: "Workspace not found." });
+                return;
+            }
+
+            const isOwner = roomData.owner?.toString() === authUser.id;
+            const isMember = roomData.members?.some((m) => m.toString() === authUser.id);
+
+            if (!isOwner && !isMember) {
+                socket.emit("room-error", {
+                    message: "Access denied: you do not have permission to join this workspace.",
                 });
-                console.log(`New room persistent document created in database: #${roomId}`);
-            } else if (!roomData.files || roomData.files.length === 0) {
-                // Migration path for legacy single-file databases
+                return;
+            }
+
+            if (!roomData.files || roomData.files.length === 0) {
                 const legacyCode = roomData.get('currentCode') || defaultCode;
                 roomData.files = [{ name: "main.js", content: legacyCode, language: "javascript" }];
                 roomData.activeFile = "main.js";
                 await roomData.save();
-                console.log(`Migrated legacy room persistent document: #${roomId}`);
+                console.log(`Initialized default file for room: #${roomId}`);
             }
+
+            userSocketMap[socket.id] = {
+                roomId,
+                userName: authUser.name,
+                userId: authUser.id,
+            };
+            socket.join(roomId);
+
+            const clients = getAllConnectedClients(roomId);
+
+            io.to(roomId).emit("user-joined", {
+                userName: authUser.name,
+                socketId: socket.id,
+                clients
+            });
+
+            socket.emit("room-joined-success", {
+                clients,
+                files: roomData.files,
+                activeFile: roomData.activeFile || "main.js"
+            });
         } catch (err) {
-            console.error("Database room allocation error:", err);
+            console.error("Database room authorization error:", err);
+            socket.emit("room-error", { message: "Failed to join workspace." });
         }
-
-        const clients = getAllConnectedClients(roomId);
-
-        io.to(roomId).emit("user-joined", {
-            userName: currentUserName,
-            socketId: socket.id,
-            clients
-        });
-
-        socket.emit("room-joined-success", { 
-            clients,
-            files: roomData ? roomData.files : [],
-            activeFile: roomData ? roomData.activeFile : "main.js"
-        });
     });
 
     socket.on("code-change", ({ roomId, filename, code }: { roomId: string; filename: string; code: string }) => {
+        if (!isAuthorizedInRoom(socket, roomId)) return;
+
         const safeFilename = sanitizeFilename(filename);
-        if (!safeFilename) return;
+        if (!safeFilename || typeof code !== "string") return;
 
         socket.to(roomId).emit("code-update", { filename: safeFilename, code });
 
@@ -127,13 +220,15 @@ io.on('connection', (socket: any) => {
     });
 
     socket.on("create-file", async ({ roomId, filename, language }: { roomId: string; filename: string; language: string }) => {
+        if (!isAuthorizedInRoom(socket, roomId)) return;
+
         const safeFilename = sanitizeFilename(filename);
         if (!safeFilename) return;
 
         try {
             const newFile = { name: safeFilename, content: "", language: String(language || "javascript").slice(0, 30) };
             const room = await Room.findOneAndUpdate(
-                { roomId, "files.name": { $ne: safeFilename } }, // Avoid duplicates
+                { roomId, "files.name": { $ne: safeFilename } },
                 { $push: { files: newFile } },
                 { new: true }
             );
@@ -147,6 +242,8 @@ io.on('connection', (socket: any) => {
     });
 
     socket.on("delete-file", async ({ roomId, filename }: { roomId: string; filename: string }) => {
+        if (!isAuthorizedInRoom(socket, roomId)) return;
+
         const safeFilename = sanitizeFilename(filename);
         if (!safeFilename) return;
 
@@ -172,6 +269,8 @@ io.on('connection', (socket: any) => {
     });
 
     socket.on("select-file", async ({ roomId, filename }: { roomId: string; filename: string }) => {
+        if (!isAuthorizedInRoom(socket, roomId)) return;
+
         const safeFilename = sanitizeFilename(filename);
         if (!safeFilename) return;
 

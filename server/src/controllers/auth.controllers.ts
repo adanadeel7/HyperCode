@@ -9,19 +9,28 @@ import {
   sendVerificationEmail,
   sendTwoFactorOTPEmail,
 } from "../utils/sendEmail.js";
-import { registerSchema,loginSchema,forgotPasswordSchema,resetPasswordSechma } from "../schema/auth.schema.js";
+import {
+  registerSchema,
+  loginSchema,
+  forgotPasswordSchema,
+  resetPasswordSechma,
+  updateEditorSettingsSchema,
+} from "../schema/auth.schema.js";
 import { hashedPassword } from "../utils/hast.js";
 
 dotenv.config();
 
+function hashToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+const isProd =
+  process.env.NODE_ENV === "production" || Boolean(process.env.RENDER);
+
 const cookieOptions = {
   httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: (process.env.NODE_ENV === "production" ? "none" : "strict") as
-    | "none"
-    | "strict"
-    | "lax",
-
+  secure: isProd,
+  sameSite: (isProd ? "none" : "lax") as "none" | "strict" | "lax",
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
 
@@ -59,13 +68,14 @@ async function registerUser(req: Request, res: Response) {
 
     if (isUserAlreadyExist) {
       return res.status(400).json({
-        message: "User Already Exists",
+        message: "Unable to complete registration. Please check your details or try logging in.",
       });
     }
 
     const passwordHash = await hashedPassword(password);
 
     const verificationToken = crypto.randomBytes(32).toString("hex");
+    const hashedVerificationToken = hashToken(verificationToken);
     const emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
     const user = await User.create({
@@ -73,7 +83,7 @@ async function registerUser(req: Request, res: Response) {
       email: normalizedEmail,
       password: passwordHash,
       isEmailVerified: false,
-      emailVerificationToken: verificationToken,
+      emailVerificationToken: hashedVerificationToken,
       emailVerificationExpires: emailVerificationExpires,
     });
 
@@ -94,12 +104,8 @@ async function registerUser(req: Request, res: Response) {
     } catch (emailError) {
       await User.deleteOne({ _id: user._id });
       console.error("Email sending failure during registration:", emailError);
-      const emailErrMsg =
-        emailError instanceof Error ? emailError.message : String(emailError);
       return res.status(500).json({
-        message:
-          "Failed to send verification email. Please check your Brevo SMTP settings.",
-        error: emailErrMsg,
+        message: "Failed to send verification email. Please try again later.",
       });
     }
 
@@ -111,11 +117,8 @@ async function registerUser(req: Request, res: Response) {
       email: user.email,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "An unknown error occurred";
-    return res
-      .status(500)
-      .json({ message: "Registration failed", error: message });
+    console.error("Registration failed:", error);
+    return res.status(500).json({ message: "Registration failed. Please try again later." });
   }
 }
 
@@ -129,8 +132,9 @@ async function verifyEmail(req: Request, res: Response) {
         .json({ message: "Invalid or missing verification token" });
     }
 
+    const hashedToken = hashToken(token);
     const user = await User.findOne({
-      emailVerificationToken: token,
+      emailVerificationToken: hashedToken,
       emailVerificationExpires: { $gt: new Date() },
     });
 
@@ -150,8 +154,8 @@ async function verifyEmail(req: Request, res: Response) {
       message: "Email verified successfully! You can now log in.",
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Verification failed";
-    return res.status(500).json({ message });
+    console.error("Email verification failed:", err);
+    return res.status(500).json({ message: "Email verification failed" });
   }
 }
 
@@ -161,27 +165,25 @@ async function resendVerificationEmail(req: Request, res: Response) {
 
     if (!email) {
       return res.status(400).json({
-        message: "Email is Required",
+        message: "Email is required",
       });
     }
+
+    const genericSuccessMessage =
+      "If an unverified account exists for this email, a verification link has been sent.";
 
     const normalizedEmail = String(email).toLowerCase().trim();
     const user = await User.findOne({ email: normalizedEmail });
 
-    if (!user) {
-      return res
-        .status(404)
-        .json({ message: "No account found with this email" });
-    }
-
-    if (user.isEmailVerified) {
-      return res
-        .status(400)
-        .json({ message: "This email is already verified. Please log in." });
+    if (!user || user.isEmailVerified) {
+      return res.status(200).json({
+        success: true,
+        message: genericSuccessMessage,
+      });
     }
 
     const verificationToken = crypto.randomBytes(32).toString("hex");
-    user.emailVerificationToken = verificationToken;
+    user.emailVerificationToken = hashToken(verificationToken);
     user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
     await user.save();
 
@@ -200,12 +202,11 @@ async function resendVerificationEmail(req: Request, res: Response) {
 
     return res.status(200).json({
       success: true,
-      message: "A fresh verification link has been sent to your email.",
+      message: genericSuccessMessage,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to resend verification";
-    return res.status(500).json({ message });
+    console.error("Failed to resend verification email:", error);
+    return res.status(500).json({ message: "Failed to resend verification email" });
   }
 }
 
@@ -230,7 +231,7 @@ async function sendMyVerificationEmail(req: Request, res: Response) {
     }
 
     const verificationToken = crypto.randomBytes(32).toString("hex");
-    user.emailVerificationToken = verificationToken;
+    user.emailVerificationToken = hashToken(verificationToken);
     user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
     await user.save();
 
@@ -252,9 +253,8 @@ async function sendMyVerificationEmail(req: Request, res: Response) {
       message: "Verification email sent to your inbox!",
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to send verification";
-    return res.status(500).json({ message });
+    console.error("Failed to send verification email:", error);
+    return res.status(500).json({ message: "Failed to send verification email" });
   }
 }
 
@@ -276,20 +276,13 @@ async function loginUser(req: Request, res: Response) {
       email: normalizedEmail,
     });
 
-    if (!user) {
+    if (!user || !user.password) {
       return res.status(400).json({
         message: "Invalid email or password",
       });
     }
-    const Userpassword = user.password;
 
-    if (!Userpassword) {
-      return res.status(400).json({
-        message: "This account was registered using Google. Please sign in with Google.",
-      });
-    }
-
-    const isPasswordValid = await bcrypt.compare(password, Userpassword);
+    const isPasswordValid = await bcrypt.compare(password, user.password);
 
     if (!isPasswordValid) {
       return res.status(400).json({
@@ -309,11 +302,8 @@ async function loginUser(req: Request, res: Response) {
         await sendTwoFactorOTPEmail(user.email, user.name, otp);
       } catch (emailError) {
         console.error("2FA OTP email failed to send:", emailError);
-        const emailErrMsg =
-          emailError instanceof Error ? emailError.message : String(emailError);
         return res.status(500).json({
           message: "Failed to send security code email. Please try again.",
-          error: emailErrMsg,
         });
       }
 
@@ -336,7 +326,6 @@ async function loginUser(req: Request, res: Response) {
 
     res.status(200).json({
       message: "User Login Successfully",
-      token,
       user: {
         _id: user._id,
         email: user.email,
@@ -348,13 +337,17 @@ async function loginUser(req: Request, res: Response) {
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return res.status(500).json({ message: "Login Failed", error: message });
+    console.error("Login failed:", error);
+    return res.status(500).json({ message: "Login failed. Please try again later." });
   }
 }
 
 async function logoutUser(req: Request, res: Response) {
-  res.clearCookie("token");
+  res.clearCookie("token", {
+    httpOnly: cookieOptions.httpOnly,
+    secure: cookieOptions.secure,
+    sameSite: cookieOptions.sameSite,
+  });
   res.status(200).json({
     message: "User Successfully Logged out",
   });
@@ -374,7 +367,9 @@ async function verifyTwoFactorOTP(req: Request, res: Response) {
     const user = await User.findOne({ email: normalizedEmail });
 
     if (!user) {
-      return res.status(404).json({ message: "User not found" });
+      return res
+        .status(400)
+        .json({ message: "Invalid or expired security code. Please log in again." });
     }
 
     if (
@@ -421,7 +416,6 @@ async function verifyTwoFactorOTP(req: Request, res: Response) {
     return res.status(200).json({
       success: true,
       message: "2FA Verification successful",
-      token,
       user: {
         _id: user._id,
         email: user.email,
@@ -433,9 +427,8 @@ async function verifyTwoFactorOTP(req: Request, res: Response) {
       },
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "2FA verification failed";
-    return res.status(500).json({ message });
+    console.error("2FA verification failed:", error);
+    return res.status(500).json({ message: "2FA verification failed" });
   }
 }
 
@@ -488,9 +481,8 @@ async function toggleTwoFactor(req: Request, res: Response) {
         : "Two-factor authentication disabled",
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to toggle 2FA";
-    return res.status(500).json({ message });
+    console.error("Failed to toggle 2FA:", error);
+    return res.status(500).json({ message: "Failed to toggle 2FA" });
   }
 }
 
@@ -522,9 +514,8 @@ async function getCurrentUser(req: Request, res: Response) {
       },
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to fetch user";
-    return res.status(500).json({ message });
+    console.error("Failed to fetch user:", error);
+    return res.status(500).json({ message: "Failed to fetch user" });
   }
 }
 
@@ -575,14 +566,7 @@ function googleAuthCallback(req: Request, res: Response) {
 
     const token = jwt.sign({ id: user._id }, jwtSecret, { expiresIn: "7d" });
 
-    res.cookie("token", token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: (process.env.NODE_ENV === "production" ? "none" : "lax") as
-        | "none"
-        | "lax",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
+    res.cookie("token", token, cookieOptions);
 
     return res.redirect(`${frontendUrl}/?login=google`);
   } catch (error) {
@@ -599,12 +583,19 @@ async function updateEditorSettings(req: Request, res: Response) {
       return res.status(401).json({ message: "Authentication required" });
     }
 
+    const parseResult = updateEditorSettingsSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      const errorMessage =
+        parseResult.error.issues[0]?.message || "Invalid editor settings";
+      return res.status(400).json({ message: errorMessage });
+    }
+
     const user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({ message: "User not found" });
     }
 
-    const { theme, fontSize, wordWrap, minimap } = req.body;
+    const { theme, fontSize, wordWrap, minimap } = parseResult.data;
 
     if (theme !== undefined) user.editorSettings.theme = theme;
     if (fontSize !== undefined) user.editorSettings.fontSize = fontSize;
@@ -618,9 +609,8 @@ async function updateEditorSettings(req: Request, res: Response) {
       editorSettings: user.editorSettings,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to update editor settings";
-    return res.status(500).json({ message });
+    console.error("Failed to update editor settings:", error);
+    return res.status(500).json({ message: "Failed to update editor settings" });
   }
 }
 
