@@ -7,6 +7,14 @@ import app from "./src/app.js";
 import connectDB from "./src/config/db.js"; 
 import { Room } from "./src/models/Room.models.js";
 import { User } from "./src/models/Users.models.js";
+import {
+    PQC_ALGORITHM,
+    EncryptedPacket,
+    generatePqcKeyPair,
+    decapsulatePqcSecret,
+    encryptJsonWithAesGcm,
+    decryptJsonWithAesGcm,
+} from "./src/utils/pqc.js";
 
 dotenv.config();
 const Port = process.env.PORT || 8000;
@@ -68,6 +76,8 @@ interface AuthenticatedSocketUser {
 interface AuthenticatedSocket extends Socket {
     data: {
         user?: AuthenticatedSocketUser;
+        pqcSecretKey?: Uint8Array;
+        pqcSecret?: Uint8Array;
     };
 }
 
@@ -131,6 +141,35 @@ io.on('connection', (socket: AuthenticatedSocket) => {
 
     console.log(`Authenticated Socket Connected: ${socket.id} (${authUser.email})`);
 
+    // Post-Quantum Cryptography (X25519 + ML-KEM-768) ephemeral key exchange
+    try {
+        const { publicKeyBase64, secretKey } = generatePqcKeyPair();
+        socket.data.pqcSecretKey = secretKey;
+        socket.emit("pqc-server-pubkey", {
+            publicKey: publicKeyBase64,
+            algorithm: PQC_ALGORITHM,
+        });
+    } catch (err) {
+        console.error("Failed to initialize PQC key pair:", err);
+    }
+
+    socket.on("pqc-client-encapsulate", ({ cipherText }: { cipherText?: string }) => {
+        if (typeof cipherText !== "string" || !socket.data.pqcSecretKey) return;
+        try {
+            const sharedSecret = decapsulatePqcSecret(cipherText, socket.data.pqcSecretKey);
+            // Wipe ephemeral secret key immediately after decapsulation (forward secrecy)
+            socket.data.pqcSecretKey.fill(0);
+            delete socket.data.pqcSecretKey;
+
+            socket.data.pqcSecret = sharedSecret;
+            socket.emit("pqc-ready", { algorithm: PQC_ALGORITHM });
+            console.log(`[PQC]: Quantum-safe channel active for socket ${socket.id} (${PQC_ALGORITHM})`);
+        } catch (err) {
+            console.error("PQC decapsulation failed:", err);
+            socket.emit("pqc-error", { message: "Post-quantum handshake failed." });
+        }
+    });
+
     socket.on("join-room", async ({ roomId }: { roomId: string }) => {
         if (typeof roomId !== "string" || !roomId.trim()) {
             socket.emit("room-error", { message: "Invalid room ID." });
@@ -191,13 +230,51 @@ io.on('connection', (socket: AuthenticatedSocket) => {
         }
     });
 
-    socket.on("code-change", ({ roomId, filename, code }: { roomId: string; filename: string; code: string }) => {
+    socket.on("code-change", (payload: { roomId: string; filename?: string; code?: string; encrypted?: EncryptedPacket }) => {
+        const { roomId, encrypted } = payload || {};
         if (!isAuthorizedInRoom(socket, roomId)) return;
+
+        let filename = payload.filename;
+        let code = payload.code;
+
+        if (encrypted) {
+            if (!socket.data.pqcSecret) {
+                console.warn(`Received encrypted code-change before PQC handshake completed on ${socket.id}`);
+                return;
+            }
+            try {
+                const decrypted = decryptJsonWithAesGcm<{ filename: string; code: string }>(
+                    socket.data.pqcSecret,
+                    encrypted
+                );
+                filename = decrypted.filename;
+                code = decrypted.code;
+            } catch (err) {
+                console.error("Failed to decrypt PQC code-change packet:", err);
+                return;
+            }
+        }
 
         const safeFilename = sanitizeFilename(filename);
         if (!safeFilename || typeof code !== "string") return;
 
-        socket.to(roomId).emit("code-update", { filename: safeFilename, code });
+        // Re-encrypt individually for each peer using their own unique PQC session key
+        const roomSocketIds = io.sockets.adapter.rooms.get(roomId) || new Set<string>();
+        for (const peerSocketId of roomSocketIds) {
+            if (peerSocketId === socket.id) continue;
+            const peerSocket = io.sockets.sockets.get(peerSocketId) as AuthenticatedSocket | undefined;
+            if (!peerSocket) continue;
+
+            if (peerSocket.data.pqcSecret) {
+                const peerPacket = encryptJsonWithAesGcm(peerSocket.data.pqcSecret, {
+                    filename: safeFilename,
+                    code,
+                });
+                peerSocket.emit("code-update", { encrypted: peerPacket });
+            } else {
+                peerSocket.emit("code-update", { filename: safeFilename, code });
+            }
+        }
 
         const saveKey = `${roomId}_${safeFilename}`;
 
@@ -298,6 +375,14 @@ io.on('connection', (socket: AuthenticatedSocket) => {
         });
 
         delete userSocketMap[socket.id];
+        if (socket.data.pqcSecret) {
+            socket.data.pqcSecret.fill(0);
+            delete socket.data.pqcSecret;
+        }
+        if (socket.data.pqcSecretKey) {
+            socket.data.pqcSecretKey.fill(0);
+            delete socket.data.pqcSecretKey;
+        }
     });
 });
 

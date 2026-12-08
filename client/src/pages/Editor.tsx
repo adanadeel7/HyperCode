@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Copy, Moon, FolderGit2, Play, Terminal as TermIcon, FileCode, Users, Plus, Trash2, Globe, FileText, Code, Settings } from "lucide-react";
+import { Copy, Moon, FolderGit2, Play, Terminal as TermIcon, FileCode, Users, Plus, Trash2, Globe, FileText, Code, Settings, ShieldCheck } from "lucide-react";
 import { gsap } from "gsap";
 import { useLocation, useParams, useNavigate } from "react-router-dom";
 import MonacoEditor from "@monaco-editor/react";
@@ -7,6 +7,12 @@ import { initSocket } from "../socket.js";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/authContext.js";
 import EditorSettingsModal from "../components/EditorSettingsModal";
+import {
+  encapsulatePqcKey,
+  encryptJsonWithAesGcm,
+  decryptJsonWithAesGcm,
+  type EncryptedPacket,
+} from "../utils/pqc";
 
 
 const isLocalhost = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
@@ -53,6 +59,8 @@ function Editor() {
   const mainWorkspaceRef = useRef<HTMLElement>(null);
   const socketRef = useRef<SocketInstance | null>(null);
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
+  const pqcKeyRef = useRef<CryptoKey | null>(null);
+  const [pqcActive, setPqcActive] = useState<boolean>(false);
 
   const { id } = useParams<{ id: string }>(); 
   const location = useLocation();
@@ -186,6 +194,24 @@ function Editor() {
         }
       }
 
+      socketRef.current.on("pqc-server-pubkey", async ({ publicKey }: { publicKey: string }) => {
+        if (!isMounted || !publicKey || !socketRef.current) return;
+        try {
+          const { cipherTextBase64, aesKey } = await encapsulatePqcKey(publicKey);
+          if (!isMounted) return;
+          pqcKeyRef.current = aesKey;
+          socketRef.current.emit("pqc-client-encapsulate", { cipherText: cipherTextBase64 });
+        } catch (err) {
+          console.error("PQC key encapsulation failed:", err);
+        }
+      });
+
+      socketRef.current.on("pqc-ready", ({ algorithm }: { algorithm: string }) => {
+        if (!isMounted) return;
+        setPqcActive(true);
+        setTerminalLogs((p) => [...p, `[PQC]: Quantum-safe channel active (${algorithm})`]);
+      });
+
       socketRef.current.on("room-error", ({ message }: { message: string }) => {
         if (!isMounted) return;
         toast.error(message || "Unable to access this workspace.");
@@ -220,10 +246,29 @@ function Editor() {
         }
       });
 
-      // LISTEN 3: Real-time Incoming Document Keystroke Stream Sync Updates
-      socketRef.current.on("code-update", ({ filename, code: incomingCode }: { filename: string, code: string }) => {
+      // LISTEN 3: Real-time Incoming Document Keystroke Stream Sync Updates (PQC AES-256-GCM decrypted)
+      socketRef.current.on("code-update", async (payload: { filename?: string; code?: string; encrypted?: EncryptedPacket }) => {
         if (!isMounted) return;
-        
+
+        let filename = payload.filename;
+        let incomingCode = payload.code;
+
+        if (payload.encrypted && pqcKeyRef.current) {
+          try {
+            const decrypted = await decryptJsonWithAesGcm<{ filename: string; code: string }>(
+              pqcKeyRef.current,
+              payload.encrypted
+            );
+            filename = decrypted.filename;
+            incomingCode = decrypted.code;
+          } catch (err) {
+            console.error("Failed to decrypt incoming PQC code-update:", err);
+            return;
+          }
+        }
+
+        if (!filename || typeof incomingCode !== "string") return;
+
         setFiles(prev => prev.map(f => f.name === filename ? { ...f, content: incomingCode } : f));
         
         if (filename === activeFileRef.current) {
@@ -278,6 +323,8 @@ function Editor() {
 
     return () => {
       isMounted = false;
+      pqcKeyRef.current = null;
+      setPqcActive(false);
       if (socketRef.current) {
         socketRef.current.disconnect();
         socketRef.current = null;
@@ -285,12 +332,25 @@ function Editor() {
     };
   }, [roomId, currentUserName]);
 
-  const handleCodeChange = (value: string | undefined) => {
+  const handleCodeChange = async (value: string | undefined) => {
     const safeValue = value || "";
     setCode(safeValue);
     setFiles(prev => prev.map(f => f.name === activeFile ? { ...f, content: safeValue } : f));
 
     if (socketRef.current) {
+      if (pqcKeyRef.current) {
+        try {
+          const encrypted = await encryptJsonWithAesGcm(pqcKeyRef.current, {
+            filename: activeFile,
+            code: safeValue,
+          });
+          socketRef.current.emit("code-change", { roomId, encrypted });
+          return;
+        } catch (err) {
+          console.error("Failed to encrypt PQC code-change:", err);
+        }
+      }
+
       socketRef.current.emit("code-change", {
         roomId,
         filename: activeFile,
@@ -482,6 +542,15 @@ function Editor() {
               <button onClick={copyRoomId} className={`hover:text-slate-900 dark:hover:text-[#e9feff] transition-colors hover:bg-slate-100 dark:hover:bg-[#2d3547] rounded-full p-1 opacity-80 cursor-pointer ${isCopied ? "text-emerald-400" : ""}`}>
                 <Copy className="w-[12px] h-[12px]" />
               </button>
+              {pqcActive && (
+                <span
+                  title="Hybrid Post-Quantum Encryption Active: X25519 + ML-KEM-768 + AES-256-GCM"
+                  className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  PQC: ML-KEM-768
+                </span>
+              )}
             </div>
           </div>
 
