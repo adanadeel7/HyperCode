@@ -679,12 +679,23 @@ async function updateEditorSettings(req: Request, res: Response) {
       return res.status(404).json({ message: "User not found" });
     }
 
-    const { theme, fontSize, wordWrap, minimap } = parseResult.data;
+    const {
+      theme,
+      fontSize,
+      wordWrap,
+      minimap,
+      terminalPosition,
+      sidebarCollapsed,
+      terminalCollapsed,
+    } = parseResult.data;
 
     if (theme !== undefined) user.editorSettings.theme = theme;
     if (fontSize !== undefined) user.editorSettings.fontSize = fontSize;
     if (wordWrap !== undefined) user.editorSettings.wordWrap = wordWrap;
     if (minimap !== undefined) user.editorSettings.minimap = minimap;
+    if (terminalPosition !== undefined) user.editorSettings.terminalPosition = terminalPosition;
+    if (sidebarCollapsed !== undefined) user.editorSettings.sidebarCollapsed = sidebarCollapsed;
+    if (terminalCollapsed !== undefined) user.editorSettings.terminalCollapsed = terminalCollapsed;
 
     await user.save();
 

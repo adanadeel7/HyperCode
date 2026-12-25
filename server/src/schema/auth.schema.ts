@@ -38,6 +38,9 @@ const updateEditorSettingsSchema = z.object({
   fontSize: z.number().int().min(10).max(32).optional(),
   wordWrap: z.boolean().optional(),
   minimap: z.boolean().optional(),
+  terminalPosition: z.enum(["bottom", "right", "left"]).optional(),
+  sidebarCollapsed: z.boolean().optional(),
+  terminalCollapsed: z.boolean().optional(),
 });
 
 const createRoomSchema = z.object({

@@ -26,6 +26,9 @@ export interface UserDocument extends Document{
         fontSize: number;
         wordWrap: boolean;
         minimap: boolean;
+        terminalPosition?: "bottom" | "right" | "left";
+        sidebarCollapsed?: boolean;
+        terminalCollapsed?: boolean;
     };
 
 }
@@ -100,6 +103,19 @@ const userSchema = new mongoose.Schema<UserDocument>( {
             default: true
         },
         minimap: {
+            type: Boolean,
+            default: false
+        },
+        terminalPosition: {
+            type: String,
+            enum: ["bottom", "right", "left"],
+            default: "bottom"
+        },
+        sidebarCollapsed: {
+            type: Boolean,
+            default: false
+        },
+        terminalCollapsed: {
             type: Boolean,
             default: false
         }

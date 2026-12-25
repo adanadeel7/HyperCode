@@ -66,10 +66,10 @@ Running code on the main server causes slowdowns, Render cold starts, and 5-seco
 ## Phase 4: Customizable Editor Layout & React Support
 
 Make the editor feel like a real IDE where users can arrange their workspace and run React apps:
-- **Movable Terminal / Execution Console** — let users dock the terminal to the **bottom**, **right**, or **left**.
-- **Resizable Panels & Collapsible Sidebar** — drag dividers to resize the file tree, editor, live preview, and terminal.
-- **Save Layout Preferences** — store `terminalPosition` (`"bottom" | "right" | "left"`) and panel visibility inside the user's `editorSettings` in MongoDB so their layout persists on every computer they log into.
-- **Run React (JSX / TSX) in the Editor** — bundle and render React code right inside the browser (using Sandpack or `esbuild-wasm` + a sandboxed preview iframe) so React apps run fast with zero extra load on your backend.
+- [x] **Movable Terminal / Execution Console** — users can dock the console to the **bottom**, **right**, or **left** (plus clear & hide/show controls).
+- [x] **Resizable Panels & Collapsible Sidebar** — powered by `react-resizable-panels` (`Group`/`Panel`/`Separator`) with drag dividers for sidebar, editor, live preview, and console, plus `Ctrl+B` / `Cmd+B` sidebar toggle.
+- [x] **Save Layout Preferences** — stored `terminalPosition`, `sidebarCollapsed`, and `terminalCollapsed` inside `user.editorSettings` in MongoDB with Zod validation so layout persists across computers.
+- [x] **Run React (JSX / TSX) in the Editor** — built an in-browser `esbuild-wasm` virtual-FS bundler (`client/src/utils/reactBundler.ts`) that compiles `.jsx`/`.tsx` + local imports and renders them live inside the hardened sandboxed iframe with an ErrorBoundary and zero backend load.
 
 ---
 

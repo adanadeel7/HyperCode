@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { X } from "lucide-react";
 
-interface EditorSettings {
+export interface EditorSettings {
   theme: string;
   fontSize: number;
   wordWrap: boolean;
   minimap: boolean;
+  terminalPosition?: "bottom" | "right" | "left";
+  sidebarCollapsed?: boolean;
+  terminalCollapsed?: boolean;
 }
 
 interface EditorSettingsModalProps {
@@ -71,6 +74,26 @@ export default function EditorSettingsModal({
               onChange={(e) => setSettings({ ...settings, fontSize: Number(e.target.value) })}
               className="w-full bg-white dark:bg-[#0b1324] text-sm text-slate-900 dark:text-[#cbdfe2] px-3 py-2.5 rounded border border-slate-200 dark:border-[#3a494a] font-mono focus:outline-none focus:border-cyan-500 dark:focus:border-[#00dce5]"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-400 dark:text-[#808e93] mb-1.5">
+              TERMINAL POSITION
+            </label>
+            <select
+              value={settings.terminalPosition || "bottom"}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  terminalPosition: e.target.value as "bottom" | "right" | "left",
+                })
+              }
+              className="w-full bg-white dark:bg-[#0b1324] text-sm text-slate-900 dark:text-[#cbdfe2] px-3 py-2.5 rounded border border-slate-200 dark:border-[#3a494a] font-mono focus:outline-none focus:border-cyan-500 dark:focus:border-[#00dce5]"
+            >
+              <option value="bottom">Bottom</option>
+              <option value="right">Right</option>
+              <option value="left">Left</option>
+            </select>
           </div>
 
           <label className="flex items-center gap-2 text-xs font-semibold text-slate-400 dark:text-[#808e93] cursor-pointer">

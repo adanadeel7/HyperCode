@@ -1,18 +1,42 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Copy, Moon, FolderGit2, Play, Terminal as TermIcon, FileCode, Users, Plus, Trash2, Globe, FileText, Code, Settings, ShieldCheck } from "lucide-react";
+import {
+  Copy,
+  Moon,
+  FolderGit2,
+  Play,
+  Terminal as TermIcon,
+  FileCode,
+  Users,
+  Plus,
+  Trash2,
+  Globe,
+  FileText,
+  Code,
+  Settings,
+  ShieldCheck,
+  PanelLeft,
+  PanelRight,
+  PanelBottom,
+  PanelLeftClose,
+  PanelLeftOpen,
+  RefreshCw,
+  X,
+} from "lucide-react";
 import { gsap } from "gsap";
 import { useLocation, useParams, useNavigate } from "react-router-dom";
 import MonacoEditor from "@monaco-editor/react";
+import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from "react-resizable-panels";
 import { initSocket } from "../socket.js";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/authContext.js";
-import EditorSettingsModal from "../components/EditorSettingsModal";
+import EditorSettingsModal, { type EditorSettings } from "../components/EditorSettingsModal";
 import {
   encapsulatePqcKey,
   encryptJsonWithAesGcm,
   decryptJsonWithAesGcm,
   type EncryptedPacket,
 } from "../utils/pqc";
+import { bundleReactWorkspace } from "../utils/reactBundler";
 import { apiBaseUrl } from "../config/api";
 
 const backendUrl = apiBaseUrl;
@@ -85,15 +109,27 @@ function Editor() {
   ]);
 
 
-  const {user, setUser} = useAuth()
-  const [editorTheme, setEditorTheme] = useState(user?.editorSettings?.theme || "vs-dark")
-  const [fontSizes, setfontSize] = useState(user?.editorSettings?.fontSize || 13 )
-  const [wordWraps, setwordWrap] = useState(user?.editorSettings?.wordWrap || true)
-  const [minimaps, setMinimap] = useState(user?.editorSettings?.minimap || false)
+  const { user, setUser } = useAuth();
+  const [editorTheme, setEditorTheme] = useState(user?.editorSettings?.theme || "vs-dark");
+  const [fontSizes, setfontSize] = useState(user?.editorSettings?.fontSize || 13);
+  const [wordWraps, setwordWrap] = useState(user?.editorSettings?.wordWrap ?? true);
+  const [minimaps, setMinimap] = useState(user?.editorSettings?.minimap ?? false);
+  const [terminalPosition, setTerminalPosition] = useState<"bottom" | "right" | "left">(
+    user?.editorSettings?.terminalPosition || "bottom"
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    user?.editorSettings?.sidebarCollapsed ?? false
+  );
+  const [terminalCollapsed, setTerminalCollapsed] = useState<boolean>(
+    user?.editorSettings?.terminalCollapsed ?? false
+  );
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [reactPreviewHtml, setReactPreviewHtml] = useState<string>("");
+  const [isBundlingReact, setIsBundlingReact] = useState<boolean>(false);
+  const [previewNonce, setPreviewNonce] = useState<number>(0);
 
-  const persistEditorSettings = async (settings: { theme: string; fontSize: number; wordWrap: boolean; minimap: boolean }): Promise<boolean> => {
+  const persistEditorSettings = async (settings: Partial<EditorSettings>): Promise<boolean> => {
     setIsSavingSettings(true);
     try {
       const res = await fetch(`${backendUrl}/api/auth/settings`, {
@@ -108,6 +144,15 @@ function Editor() {
         setfontSize(data.editorSettings.fontSize);
         setwordWrap(data.editorSettings.wordWrap);
         setMinimap(data.editorSettings.minimap);
+        if (data.editorSettings.terminalPosition) {
+          setTerminalPosition(data.editorSettings.terminalPosition);
+        }
+        if (typeof data.editorSettings.sidebarCollapsed === "boolean") {
+          setSidebarCollapsed(data.editorSettings.sidebarCollapsed);
+        }
+        if (typeof data.editorSettings.terminalCollapsed === "boolean") {
+          setTerminalCollapsed(data.editorSettings.terminalCollapsed);
+        }
         setUser((prev) => (prev ? { ...prev, editorSettings: data.editorSettings } : prev));
         return true;
       }
@@ -124,19 +169,58 @@ function Editor() {
 
   const handleToggleTheme = () => {
     const nextTheme = editorTheme === "vs-dark" ? "light" : "vs-dark";
-    persistEditorSettings({ theme: nextTheme, fontSize: fontSizes, wordWrap: wordWraps, minimap: minimaps });
+    persistEditorSettings({ theme: nextTheme });
   };
 
-  const handleSaveSettings = async (settings: { theme: string; fontSize: number; wordWrap: boolean; minimap: boolean }) => {
+  const handleChangeTerminalPosition = (pos: "bottom" | "right" | "left") => {
+    setTerminalPosition(pos);
+    setTerminalCollapsed(false);
+    persistEditorSettings({ terminalPosition: pos, terminalCollapsed: false });
+  };
+
+  const handleToggleSidebar = () => {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    persistEditorSettings({ sidebarCollapsed: next });
+  };
+
+  const handleToggleTerminal = () => {
+    const next = !terminalCollapsed;
+    setTerminalCollapsed(next);
+    persistEditorSettings({ terminalCollapsed: next });
+  };
+
+  const handleSaveSettings = async (settings: EditorSettings) => {
     const success = await persistEditorSettings(settings);
     if (success) setShowSettingsModal(false);
   };
+
+  // Keyboard shortcut: Ctrl+B / Cmd+B toggles sidebar
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => {
+          const next = !prev;
+          persistEditorSettings({ sidebarCollapsed: next });
+          return next;
+        });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
 
   const getLanguageFromFilename = (filename: string): string => {
     const ext = filename.split('.').pop()?.toLowerCase();
     switch (ext) {
-      case 'js': return 'javascript';
+      case 'js':
+      case 'jsx':
+        return 'javascript';
+      case 'ts':
+      case 'tsx':
+        return 'typescript';
       case 'py': return 'python';
       case 'cpp': return 'cpp';
       case 'html': return 'html';
@@ -151,6 +235,10 @@ function Editor() {
       case 'html': return <Globe className="w-3.5 h-3.5 text-orange-400" />;
       case 'css': return <FileText className="w-3.5 h-3.5 text-pink-400" />;
       case 'js': return <FileCode className="w-3.5 h-3.5 text-yellow-400" />;
+      case 'jsx':
+      case 'tsx':
+        return <Code className="w-3.5 h-3.5 text-cyan-400" />;
+      case 'ts': return <FileCode className="w-3.5 h-3.5 text-blue-400" />;
       case 'py': return <Code className="w-3.5 h-3.5 text-blue-400" />;
       case 'cpp': return <Code className="w-3.5 h-3.5 text-teal-400" />;
       default: return <FileText className="w-3.5 h-3.5 text-slate-400" />;
@@ -385,6 +473,8 @@ function Editor() {
     else if (ext === "cpp") language = "cpp";
     else if (ext === "html") language = "html";
     else if (ext === "css") language = "css";
+    else if (ext === "ts" || ext === "tsx") language = "typescript";
+    else if (ext === "jsx") language = "javascript";
 
     if (socketRef.current) {
       socketRef.current.emit("create-file", { roomId, filename: newFileName, language });
@@ -529,7 +619,218 @@ function Editor() {
   }, []);
 
   const activeLang = getLanguageFromFilename(activeFile);
-  const isWebFileActive = files.some(f => f.name.endsWith('.html') || f.name.endsWith('.css'));
+  const isReactWorkspace = files.some((f) => /\.(jsx|tsx)$/i.test(f.name));
+  const isWebFileActive =
+    isReactWorkspace || files.some((f) => f.name.endsWith(".html") || f.name.endsWith(".css"));
+
+  // Debounced in-browser React (JSX/TSX) bundling with esbuild-wasm
+  useEffect(() => {
+    if (!isReactWorkspace) {
+      setReactPreviewHtml("");
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setIsBundlingReact(true);
+      const result = await bundleReactWorkspace(files);
+      if (cancelled) return;
+      setReactPreviewHtml(result.html);
+      if (result.error) {
+        setTerminalLogs((prev) => [...prev, `[React Build Error]: ${result.error}`]);
+      }
+      setIsBundlingReact(false);
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [files, isReactWorkspace, previewNonce]);
+
+  const previewDoc = isReactWorkspace ? reactPreviewHtml : getHtmlPreviewDoc();
+
+  const consolePanelElement = (
+    <div className="h-full w-full bg-white/90 dark:bg-[#0b1324]/90 flex flex-col overflow-hidden">
+      <div className="h-7 border-b border-slate-200/50 dark:border-[#3a494a]/50 bg-slate-100 dark:bg-[#070d18] flex items-center justify-between px-3 text-[11px] font-mono tracking-wider uppercase text-slate-400 dark:text-[#808e93] shrink-0">
+        <div className="flex items-center gap-2">
+          <TermIcon className="w-3 h-3 text-cyan-600 dark:text-[#00dce5]" />
+          <span>Execution Console</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            title="Dock Left"
+            onClick={() => handleChangeTerminalPosition("left")}
+            className={`p-1 rounded cursor-pointer transition-colors ${
+              terminalPosition === "left"
+                ? "bg-cyan-500/20 text-cyan-600 dark:text-[#00dce5]"
+                : "hover:bg-slate-200 dark:hover:bg-[#2d3547]"
+            }`}
+          >
+            <PanelLeft className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            title="Dock Bottom"
+            onClick={() => handleChangeTerminalPosition("bottom")}
+            className={`p-1 rounded cursor-pointer transition-colors ${
+              terminalPosition === "bottom"
+                ? "bg-cyan-500/20 text-cyan-600 dark:text-[#00dce5]"
+                : "hover:bg-slate-200 dark:hover:bg-[#2d3547]"
+            }`}
+          >
+            <PanelBottom className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            title="Dock Right"
+            onClick={() => handleChangeTerminalPosition("right")}
+            className={`p-1 rounded cursor-pointer transition-colors ${
+              terminalPosition === "right"
+                ? "bg-cyan-500/20 text-cyan-600 dark:text-[#00dce5]"
+                : "hover:bg-slate-200 dark:hover:bg-[#2d3547]"
+            }`}
+          >
+            <PanelRight className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            title="Clear Console"
+            onClick={() => setTerminalLogs([])}
+            className="px-1.5 py-0.5 text-[10px] rounded hover:bg-slate-200 dark:hover:bg-[#2d3547] cursor-pointer"
+          >
+            Clear
+          </button>
+          <button
+            type="button"
+            title="Hide Console"
+            onClick={handleToggleTerminal}
+            className="p-1 rounded hover:bg-slate-200 dark:hover:bg-[#2d3547] cursor-pointer"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto p-4 font-mono text-[12px] space-y-1 text-slate-600 dark:text-[#a0aec0]">
+        {terminalLogs.map((log, i) => (
+          <div
+            key={i}
+            className={`${
+              log.includes("[System]") || log.includes("[PQC]")
+                ? "text-cyan-600 dark:text-cyan-400/80"
+                : log.includes("[Running]")
+                ? "text-amber-600 dark:text-amber-400/80"
+                : log.includes("[Iframe Preview Error]") ||
+                  log.includes("[Execution Error]") ||
+                  log.includes("[React Build Error]")
+                ? "text-red-600 dark:text-red-400/90"
+                : log.includes("[Iframe Preview Console]")
+                ? "text-purple-600 dark:text-purple-400/90"
+                : "text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            {log}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  const editorAndPreviewElement = (
+    <div className="h-full w-full flex flex-col overflow-hidden">
+      <div className="h-9 border-b border-slate-200 dark:border-[#3a494a] bg-white/60 dark:bg-[#0b1324]/60 flex items-center justify-between px-4 shrink-0">
+        <div className="flex items-center gap-2 text-[12px] font-mono text-slate-500 dark:text-[#b9caca]">
+          <span className="text-emerald-400">●</span>
+          <span>{activeFile}</span>
+          {isReactWorkspace && (
+            <span className="ml-2 px-1.5 py-0.5 text-[10px] rounded bg-cyan-500/10 text-cyan-600 dark:text-[#00dce5] border border-cyan-500/30">
+              React JSX/TSX
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {terminalCollapsed && (
+            <button
+              type="button"
+              onClick={handleToggleTerminal}
+              className="px-2.5 py-1 rounded-sm border border-slate-200 dark:border-[#3a494a] text-[11px] font-mono text-slate-500 dark:text-[#b9caca] hover:text-cyan-600 dark:hover:text-[#00dce5] flex items-center gap-1.5 cursor-pointer"
+            >
+              <TermIcon className="w-3 h-3" />
+              <span>Console</span>
+            </button>
+          )}
+          {!isReactWorkspace && (
+            <button
+              onClick={runCode}
+              className="bg-[#00dce5] hover:bg-[#63f7ff] text-[#003739] px-3 py-1 rounded-sm flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-wider transition-all cursor-pointer shadow-[0_0_10px_rgba(0,220,229,0.1)]"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              <span>Run Script</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-hidden relative">
+        <PanelGroup orientation="horizontal" className="h-full w-full">
+          <Panel id="code-editor" defaultSize={isWebFileActive ? "55%" : "100%"} minSize="25%">
+            <MonacoEditor
+              height="100%"
+              theme={editorTheme}
+              language={activeLang}
+              value={code}
+              onChange={handleCodeChange}
+              options={{
+                automaticLayout: true,
+                minimap: { enabled: minimaps },
+                fontSize: fontSizes,
+                wordWrap: wordWraps ? "on" : "off",
+                suggestOnTriggerCharacters: true,
+                lineNumbersMinChars: 3,
+                padding: { top: 16 },
+              }}
+            />
+          </Panel>
+
+          {isWebFileActive && (
+            <>
+              <PanelResizeHandle className="w-1 bg-slate-200 dark:bg-[#3a494a]/70 hover:bg-cyan-500 dark:hover:bg-[#00dce5] transition-colors cursor-col-resize" />
+              <Panel id="live-preview" defaultSize="45%" minSize="20%">
+                <div className="h-full w-full bg-white flex flex-col">
+                  <div className="h-7 bg-[#f7fafc] border-b border-[#cbd5e0] px-3 flex items-center justify-between shrink-0">
+                    <span className="text-[10px] uppercase font-bold text-[#718096] tracking-wider font-mono">
+                      {isReactWorkspace
+                        ? isBundlingReact
+                          ? "Live React Preview (Bundling...)"
+                          : "Live React Preview"
+                        : "Live Web Preview"}
+                    </span>
+                    <button
+                      type="button"
+                      title="Reload Preview"
+                      onClick={() => setPreviewNonce((n) => n + 1)}
+                      className="p-1 rounded text-[#718096] hover:text-[#1a202c] hover:bg-slate-200/70 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isBundlingReact ? "animate-spin" : ""}`} />
+                    </button>
+                  </div>
+                  <iframe
+                    key={previewNonce}
+                    ref={previewIframeRef}
+                    title={isReactWorkspace ? "Live React Preview Frame" : "Live Web Preview Frame"}
+                    srcDoc={previewDoc}
+                    className="flex-1 w-full border-none bg-white"
+                    sandbox="allow-scripts"
+                  />
+                </div>
+              </Panel>
+            </>
+          )}
+        </PanelGroup>
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -541,8 +842,20 @@ function Editor() {
           backgroundImage: `linear-gradient(to right, rgba(0, 220, 229, 0.02) 1px, transparent 1px), linear-gradient(to bottom, rgba(0, 220, 229, 0.02) 1px, transparent 1px)`,
         }}
       >
-        <header ref={headerRef} className="bg-white/90 dark:bg-[#0b1324]/90 backdrop-blur-md text-slate-900 dark:text-[#e9feff] border-b border-slate-200 dark:border-[#3a494a] flex justify-between items-center h-[32px] px-[24px] w-full shrink-0 z-50 relative">
+        <header ref={headerRef} className="bg-white/90 dark:bg-[#0b1324]/90 backdrop-blur-md text-slate-900 dark:text-[#e9feff] border-b border-slate-200 dark:border-[#3a494a] flex justify-between items-center h-[36px] px-[16px] w-full shrink-0 z-50 relative">
           <div className="flex items-center">
+            <button
+              type="button"
+              onClick={handleToggleSidebar}
+              title={sidebarCollapsed ? "Show Sidebar (Ctrl+B)" : "Hide Sidebar (Ctrl+B)"}
+              className="mr-3 p-1 rounded hover:bg-slate-100 dark:hover:bg-[#2d3547] text-slate-500 dark:text-[#b9caca] cursor-pointer transition-colors"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
             <span onClick={() => navigate("/room")} className="text-[16px] font-bold tracking-tight cursor-pointer hover:text-cyan-600 dark:hover:text-[#00dce5] transition-colors">HyperCode</span>
             <div className="h-4 w-px bg-slate-200 dark:bg-[#3a494a] mx-[16px]"></div>
             <div className="flex items-center gap-[8px] text-slate-500 dark:text-[#b9caca] text-[11px] font-mono tracking-wider">
@@ -589,6 +902,9 @@ function Editor() {
               fontSize: fontSizes,
               wordWrap: wordWraps,
               minimap: minimaps,
+              terminalPosition,
+              sidebarCollapsed,
+              terminalCollapsed,
             }}
             isSubmitting={isSavingSettings}
             onSave={handleSaveSettings}
@@ -596,159 +912,136 @@ function Editor() {
           />
         )}
 
-        <div className="flex flex-1 overflow-hidden relative z-20">
-          <nav ref={sidebarRef} className="bg-slate-50/60 dark:bg-[#171f31]/40 backdrop-blur-md w-[240px] flex flex-col border-r border-slate-200 dark:border-[#3a494a] shrink-0 hidden md:flex">
-            <div className="p-[24px] border-b border-slate-200 dark:border-[#3a494a]">
-              <div className="flex items-center gap-[16px]">
-                <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-[#2d3547] border border-slate-200 dark:border-[#3a494a] flex items-center justify-center text-cyan-600 dark:text-[#63f7ff]">
-                  <FolderGit2 className="w-[16px] h-[16px]" />
-                </div>
-                <div>
-                  <h2 className="text-[11px] font-bold tracking-wider uppercase">Project Alpha</h2>
-                  <span className="text-[11px] text-slate-500 dark:text-[#b9caca] block mt-[2px]">main branch</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 border-b border-slate-200/60 dark:border-[#3a494a]/40 bg-slate-50 dark:bg-[#0f172a]/20">
-              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-slate-400 dark:text-[#808e93] mb-2.5 px-2">
-                <Users className="w-3 h-3 text-cyan-600 dark:text-[#00dce5]" />
-                <span>Active Peers ({clients.length})</span>
-              </div>
-              <div className="space-y-1.5 max-h-32 overflow-y-auto px-2">
-                {clients.map((user) => (
-                  <div key={user.socketId} className="flex items-center gap-2 text-[12px]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    <span className={user.userName === currentUserName ? "text-cyan-600 dark:text-[#63f7ff] font-medium" : "text-slate-500 dark:text-[#b9caca]"}>
-                      {user.userName} {user.userName === currentUserName && "(you)"}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-2">
-              <div className="flex justify-between items-center px-2 mb-2">
-                <span className="text-[10px] uppercase tracking-widest text-slate-400 dark:text-[#808e93] block">Files</span>
-                <button
-                  onClick={() => setShowNewFileInput(!showNewFileInput)}
-                  className="text-cyan-600 dark:text-[#63f7ff] hover:text-slate-900 dark:hover:text-[#e9feff] transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {showNewFileInput && (
-                <form onSubmit={handleCreateFile} className="px-2 pb-2">
-                  <input
-                    type="text"
-                    autoFocus
-                    placeholder="e.g. index.html"
-                    value={newFileName}
-                    onChange={(e) => setNewFileName(e.target.value)}
-                    className="w-full bg-white dark:bg-[#0b1324] text-[11px] text-slate-900 dark:text-[#e9feff] px-2 py-1 rounded border border-slate-200 dark:border-[#3a494a] focus:outline-none focus:border-cyan-500 dark:focus:border-[#63f7ff] font-mono"
-                  />
-                </form>
-              )}
-
-              <div className="space-y-1">
-                {files.map((file) => (
-                  <div
-                    key={file.name}
-                    onClick={() => handleSelectFile(file.name)}
-                    className={`group flex items-center justify-between px-2 py-1.5 rounded text-[12px] font-mono cursor-pointer transition-all border-l-2 ${
-                      file.name === activeFile
-                        ? "bg-slate-100 dark:bg-[#2d3547]/50 text-slate-900 dark:text-[#e9feff] border-cyan-500 dark:border-[#63f7ff]"
-                        : "text-slate-500 dark:text-[#b9caca] border-transparent hover:bg-slate-100 dark:hover:bg-[#2d3547]/20"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      {getFileIcon(file.name)}
-                      <span>{file.name}</span>
+        <div className="flex-1 overflow-hidden relative z-20">
+          <PanelGroup orientation="horizontal" className="h-full w-full">
+            {!sidebarCollapsed && (
+              <>
+                <Panel id="sidebar" defaultSize="18%" minSize="12%" maxSize="35%">
+                  <nav ref={sidebarRef} className="bg-slate-50/60 dark:bg-[#171f31]/40 backdrop-blur-md h-full w-full flex flex-col border-r border-slate-200 dark:border-[#3a494a] overflow-hidden">
+                    <div className="p-[20px] border-b border-slate-200 dark:border-[#3a494a]">
+                      <div className="flex items-center gap-[14px]">
+                        <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-[#2d3547] border border-slate-200 dark:border-[#3a494a] flex items-center justify-center text-cyan-600 dark:text-[#63f7ff] shrink-0">
+                          <FolderGit2 className="w-[16px] h-[16px]" />
+                        </div>
+                        <div className="truncate">
+                          <h2 className="text-[11px] font-bold tracking-wider uppercase truncate">Workspace</h2>
+                          <span className="text-[11px] text-slate-500 dark:text-[#b9caca] block mt-[2px]">main branch</span>
+                        </div>
+                      </div>
                     </div>
-                    <button 
-                      onClick={(e) => handleDeleteFile(e, file.name)} 
-                      className="opacity-40 group-hover:opacity-100 hover:text-red-400 p-0.5 rounded transition-all cursor-pointer"
-                      style={{ visibility: files.length > 1 ? "visible" : "hidden" }}
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </nav>
 
-          <main ref={mainWorkspaceRef} className="flex-1 flex flex-col overflow-hidden bg-slate-50/60 dark:bg-[#0e1726]/40 backdrop-blur-xs">
-            <div className="h-9 border-b border-slate-200 dark:border-[#3a494a] bg-white/60 dark:bg-[#0b1324]/60 flex items-center justify-between px-4">
-              <div className="flex items-center gap-2 text-[12px] font-mono text-slate-500 dark:text-[#b9caca]">
-                <span className="text-emerald-400">●</span>
-                <span>{activeFile}</span>
-              </div>
-              <button onClick={runCode} className="bg-[#00dce5] hover:bg-[#63f7ff] text-[#003739] px-3 py-1 rounded-sm flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-wider transition-all cursor-pointer shadow-[0_0_10px_rgba(0,220,229,0.1)]">
-                <Play className="w-3 h-3 fill-current" />
-                <span>Run Script</span>
-              </button>
-            </div>
+                    <div className="p-4 border-b border-slate-200/60 dark:border-[#3a494a]/40 bg-slate-50 dark:bg-[#0f172a]/20">
+                      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-slate-400 dark:text-[#808e93] mb-2.5 px-2">
+                        <Users className="w-3 h-3 text-cyan-600 dark:text-[#00dce5]" />
+                        <span>Active Peers ({clients.length})</span>
+                      </div>
+                      <div className="space-y-1.5 max-h-32 overflow-y-auto px-2">
+                        {clients.map((peer) => (
+                          <div key={peer.socketId} className="flex items-center gap-2 text-[12px]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                            <span className={`truncate ${peer.userName === currentUserName ? "text-cyan-600 dark:text-[#63f7ff] font-medium" : "text-slate-500 dark:text-[#b9caca]"}`}>
+                              {peer.userName} {peer.userName === currentUserName && "(you)"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
 
-            <div className="flex-1 flex overflow-hidden relative">
-              {/* Split Editor / Preview view */}
-              <div className={`flex-1 h-full ${isWebFileActive ? "w-1/2" : "w-full"}`}>
-                <MonacoEditor
-                  height="100%"
-                  theme={editorTheme}
-                  language={activeLang}
-                  value={code}
-                  onChange={handleCodeChange}
-                  options={{
-                    minimap: { enabled: minimaps },
-                    fontSize: fontSizes,
-                    wordWrap: wordWraps ? "on" : "off",
-                    suggestOnTriggerCharacters: true,
-                    lineNumbersMinChars: 3,
-                    padding: { top: 16 }
-                  }}
-                />
-              </div>
+                    <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                      <div className="flex justify-between items-center px-2 mb-2">
+                        <span className="text-[10px] uppercase tracking-widest text-slate-400 dark:text-[#808e93] block">Files</span>
+                        <button
+                          onClick={() => setShowNewFileInput(!showNewFileInput)}
+                          title="New File (e.g. App.jsx, index.html, main.py)"
+                          className="text-cyan-600 dark:text-[#63f7ff] hover:text-slate-900 dark:hover:text-[#e9feff] transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
 
-              {isWebFileActive && (
-                <div className="w-1/2 h-full border-l border-slate-200 dark:border-[#3a494a] bg-white flex flex-col">
-                  <div className="h-7 bg-[#f7fafc] border-b border-[#cbd5e0] px-4 flex items-center justify-between">
-                    <span className="text-[10px] uppercase font-bold text-[#718096] tracking-wider font-mono">Live Web Preview</span>
-                  </div>
-                  <iframe 
-                    ref={previewIframeRef}
-                    title="Live Web Preview Frame"
-                    srcDoc={getHtmlPreviewDoc()}
-                    className="flex-1 w-full border-none bg-white"
-                    sandbox="allow-scripts"
-                  />
-                </div>
-              )}
-            </div>
+                      {showNewFileInput && (
+                        <form onSubmit={handleCreateFile} className="px-2 pb-2">
+                          <input
+                            type="text"
+                            autoFocus
+                            placeholder="e.g. App.jsx or index.html"
+                            value={newFileName}
+                            onChange={(e) => setNewFileName(e.target.value)}
+                            className="w-full bg-white dark:bg-[#0b1324] text-[11px] text-slate-900 dark:text-[#e9feff] px-2 py-1 rounded border border-slate-200 dark:border-[#3a494a] focus:outline-none focus:border-cyan-500 dark:focus:border-[#63f7ff] font-mono"
+                          />
+                        </form>
+                      )}
 
-            <div className="h-44 border-t border-slate-200 dark:border-[#3a494a] bg-white/90 dark:bg-[#0b1324]/90 flex flex-col overflow-hidden">
-              <div className="h-7 border-b border-slate-200/50 dark:border-[#3a494a]/50 bg-slate-100 dark:bg-[#070d18] flex items-center px-4 gap-2 text-[11px] font-mono tracking-wider uppercase text-slate-400 dark:text-[#808e93]">
-                <TermIcon className="w-3 h-3 text-cyan-600 dark:text-[#00dce5]" />
-                <span>Execution Console</span>
-              </div>
-              <div className="flex-1 overflow-y-auto p-4 font-mono text-[12px] space-y-1 text-slate-600 dark:text-[#a0aec0]">
-                {terminalLogs.map((log, i) => (
-                  <div key={i} className={`${
-                    log.includes('[System]')
-                      ? 'text-cyan-600 dark:text-cyan-400/80'
-                      : log.includes('[Running]')
-                        ? 'text-amber-600 dark:text-amber-400/80'
-                        : log.includes('[Iframe Preview Error]')
-                          ? 'text-red-600 dark:text-red-400/90'
-                          : log.includes('[Iframe Preview Console]')
-                            ? 'text-purple-600 dark:text-purple-400/90'
-                            : 'text-slate-600 dark:text-slate-300'
-                  }`}>{log}</div>
-                ))}
-              </div>
-            </div>
-          </main>
+                      <div className="space-y-1">
+                        {files.map((file) => (
+                          <div
+                            key={file.name}
+                            onClick={() => handleSelectFile(file.name)}
+                            className={`group flex items-center justify-between px-2 py-1.5 rounded text-[12px] font-mono cursor-pointer transition-all border-l-2 ${
+                              file.name === activeFile
+                                ? "bg-slate-100 dark:bg-[#2d3547]/50 text-slate-900 dark:text-[#e9feff] border-cyan-500 dark:border-[#63f7ff]"
+                                : "text-slate-500 dark:text-[#b9caca] border-transparent hover:bg-slate-100 dark:hover:bg-[#2d3547]/20"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 truncate">
+                              {getFileIcon(file.name)}
+                              <span className="truncate">{file.name}</span>
+                            </div>
+                            <button
+                              onClick={(e) => handleDeleteFile(e, file.name)}
+                              className="opacity-40 group-hover:opacity-100 hover:text-red-400 p-0.5 rounded transition-all cursor-pointer shrink-0"
+                              style={{ visibility: files.length > 1 ? "visible" : "hidden" }}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </nav>
+                </Panel>
+                <PanelResizeHandle className="w-1 bg-slate-200 dark:bg-[#3a494a]/70 hover:bg-cyan-500 dark:hover:bg-[#00dce5] transition-colors cursor-col-resize" />
+              </>
+            )}
+
+            <Panel id="main-workspace" minSize="40%">
+              <main ref={mainWorkspaceRef} className="h-full w-full flex flex-col overflow-hidden bg-slate-50/60 dark:bg-[#0e1726]/40 backdrop-blur-xs">
+                {terminalCollapsed ? (
+                  editorAndPreviewElement
+                ) : terminalPosition === "bottom" ? (
+                  <PanelGroup orientation="vertical" className="h-full w-full">
+                    <Panel id="workspace-top" defaultSize="72%" minSize="30%">
+                      {editorAndPreviewElement}
+                    </Panel>
+                    <PanelResizeHandle className="h-1 bg-slate-200 dark:bg-[#3a494a]/70 hover:bg-cyan-500 dark:hover:bg-[#00dce5] transition-colors cursor-row-resize" />
+                    <Panel id="console-bottom" defaultSize="28%" minSize="12%" maxSize="65%">
+                      {consolePanelElement}
+                    </Panel>
+                  </PanelGroup>
+                ) : terminalPosition === "left" ? (
+                  <PanelGroup orientation="horizontal" className="h-full w-full">
+                    <Panel id="console-left" defaultSize="28%" minSize="15%" maxSize="55%">
+                      {consolePanelElement}
+                    </Panel>
+                    <PanelResizeHandle className="w-1 bg-slate-200 dark:bg-[#3a494a]/70 hover:bg-cyan-500 dark:hover:bg-[#00dce5] transition-colors cursor-col-resize" />
+                    <Panel id="workspace-right" defaultSize="72%" minSize="35%">
+                      {editorAndPreviewElement}
+                    </Panel>
+                  </PanelGroup>
+                ) : (
+                  <PanelGroup orientation="horizontal" className="h-full w-full">
+                    <Panel id="workspace-left" defaultSize="72%" minSize="35%">
+                      {editorAndPreviewElement}
+                    </Panel>
+                    <PanelResizeHandle className="w-1 bg-slate-200 dark:bg-[#3a494a]/70 hover:bg-cyan-500 dark:hover:bg-[#00dce5] transition-colors cursor-col-resize" />
+                    <Panel id="console-right" defaultSize="28%" minSize="15%" maxSize="55%">
+                      {consolePanelElement}
+                    </Panel>
+                  </PanelGroup>
+                )}
+              </main>
+            </Panel>
+          </PanelGroup>
         </div>
       </div>
     </>

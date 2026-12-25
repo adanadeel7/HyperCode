@@ -12,10 +12,13 @@ interface User {
     isTwoFactorEnabled?: boolean;
     hasPassword?: boolean;
     editorSettings ?: { 
-         theme: string;
+        theme: string;
         fontSize: number;
         wordWrap: boolean;
         minimap: boolean;
+        terminalPosition?: "bottom" | "right" | "left";
+        sidebarCollapsed?: boolean;
+        terminalCollapsed?: boolean;
     } 
 }
 
