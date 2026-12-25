@@ -14,7 +14,9 @@ const execFileAsync = promisify(execFile);
 
 const app = express();
 const PORT = Number(process.env.PORT) || 9000;
-const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY || "";
+const INTERNAL_API_KEY = (process.env.INTERNAL_API_KEY || "")
+  .trim()
+  .replace(/^["']|["']$/g, "");
 
 if (!INTERNAL_API_KEY) {
   console.warn(

@@ -39,8 +39,13 @@ async function codeExecution(req: Request, res: Response) {
     });
   }
 
-  const runnerUrl = (process.env.RUNNER_URL || "").replace(/\/$/, "");
-  const runnerApiKey = process.env.RUNNER_API_KEY || "";
+  const runnerUrl = (process.env.RUNNER_URL || "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\/$/, "");
+  const runnerApiKey = (process.env.RUNNER_API_KEY || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
 
   // Fail closed: never execute untrusted code on the main server that holds .env secrets
   if (!runnerUrl || !runnerApiKey) {
@@ -68,13 +73,30 @@ async function codeExecution(req: Request, res: Response) {
       signal: controller.signal,
     });
 
-    const data = (await runnerResponse.json().catch(() => ({}))) as {
-      success?: boolean;
-      output?: string;
-      error?: string;
-    };
+    const rawText = await runnerResponse.text();
+    let data: { success?: boolean; output?: string; error?: string } = {};
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      console.error(
+        `Runner returned non-JSON (HTTP ${runnerResponse.status}) from ${runnerUrl}/run:`,
+        rawText.slice(0, 300)
+      );
+    }
 
     if (!runnerResponse.ok) {
+      console.error(
+        `Runner rejected request (HTTP ${runnerResponse.status}):`,
+        data.error || rawText.slice(0, 200)
+      );
+      if (runnerResponse.status === 401 || runnerResponse.status === 403) {
+        return res.status(502).json({
+          success: false,
+          error:
+            data.error ||
+            "Runner authentication failed. Check that RUNNER_API_KEY matches INTERNAL_API_KEY and RUNNER_URL points to your runner service.",
+        });
+      }
       return res.status(runnerResponse.status).json({
         success: false,
         error: data.error || "Execution runner returned an error.",
