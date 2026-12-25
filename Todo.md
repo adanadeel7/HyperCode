@@ -1,6 +1,6 @@
 # HyperCode — Project Roadmap
 
-Security score right now: **82 / 100** *(up from 52 / 100 after Phase 2 hardening; remaining gap is isolating code execution in Phase 3 & Docker in Phase 5)*.
+Security score right now: **92 / 100** *(up from 52 / 100 after Phase 2 hardening, Hybrid PQC Socket.IO encryption, and Phase 3 isolated execution microservice; Phase 5 Docker containerization will take it to 98+)*.
 Work through these in order—one phase at a time.
 
 ---
@@ -26,9 +26,8 @@ Work through these in order—one phase at a time.
 ### Must fix right away
 - [x] **Lock down Socket.IO** (`server/server.ts`, `client/src/socket.ts`, `client/src/pages/Editor.tsx`)
   - Added `io.use(...)` JWT cookie authentication, room ownership/membership verification in `join-room`, and per-event `isAuthorizedInRoom` guards on `code-change`, `create-file`, `delete-file`, and `select-file`.
-- [ ] **Keep untrusted code away from `.env`** (`server/src/controllers/compiler.controllers.ts`)
-  - Right now user JS/Python/C++ runs directly on your main server with only a regex filter—which is easy to bypass to read `.env`.
-  - Solved in Phase 3 by moving code execution to its own separate microservice (with zero access to your main `.env`), and later locked down even further with Docker in Phase 5.
+- [x] **Keep untrusted code away from `.env`** (`server/src/controllers/compiler.controllers.ts`, `runner/server.ts`)
+  - Moved untrusted JS/Python/C++ execution out of the main server into the dedicated `runner/` microservice (zero MongoDB/JWT/SMTP secrets, `x-internal-api-key` auth, sanitized child `env`). Main server fails closed if `RUNNER_URL`/`RUNNER_API_KEY` are unset.
 
 ### Important hardening
 - [x] **Stop storing JWTs in `localStorage`** (`Login.tsx`, `Dashboard.tsx`, `Editor.tsx`, `authContext.tsx`, `auth.controllers.ts`, `auth.middleware.ts`)
@@ -55,12 +54,12 @@ Work through these in order—one phase at a time.
 
 Running code on the main server causes slowdowns, Render cold starts, and 5-second timeouts on complex code or C++ builds.
 
-- **Create a small separate execution server** (host on Render, Railway, or Fly.io)
-  - Single `POST /run` endpoint protected by an internal API key header (`x-internal-api-key`) so only your main backend can call it.
+- [x] **Create a small separate execution server** (`runner/server.ts`, host on Render, Railway, or Fly.io)
+  - Single `POST /run` endpoint protected by constant-time `x-internal-api-key` verification so only your main backend can call it.
   - Has **no** MongoDB URI, **no** `JWT_SECRET`, and **no** email keys.
-  - Uses async `fs.promises` (no `writeFileSync` blocking), `env: {}` when spawning processes, and separate compile vs. run timeouts.
-- **Wire the main backend to call the microservice** (`compiler.controllers.ts`)
-  - Forward `{ code, filename }` with a clean timeout and show real error messages (`data.error`) in the editor's Execution Console.
+  - Uses async `fs.promises`, `execFile` (no shell), sanitized child `env`, per-run temp directories, and separate compile (15s) vs. run (5s) timeouts.
+- [x] **Wire the main backend to call the microservice** (`server/src/controllers/compiler.controllers.ts`, `client/src/pages/Editor.tsx`)
+  - Forwards `{ code, filename }` with a 22s `AbortController` timeout, fails closed if unconfigured, and displays real `data.error` messages in the Execution Console.
 
 ---
 

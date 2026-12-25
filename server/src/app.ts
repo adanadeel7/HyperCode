@@ -19,7 +19,8 @@ app.use(cors({
             process.env.FRONTEND_URL,
             "https://hypercodes.adancodes.dev",
             "https://hypercodes.adancodes.dev/",
-            "https://hyper-code.vercel.app"
+            "https://hyper-code.vercel.app",
+            ...(process.env.NODE_ENV !== "production" ? ["http://localhost:5173"] : [])
         ];
 
         if (!origin) {

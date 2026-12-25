@@ -119,6 +119,9 @@ io.use(async (socket: AuthenticatedSocket, next) => {
     }
 });
 
+const MAX_CODE_SIZE_BYTES = 200_000; // 200 KB per file
+const MAX_FILES_PER_ROOM = 50;
+
 const userSocketMap: Record<string, { roomId: string; userName: string; userId: string }> = {};
 const saveTimeouts: Record<string, NodeJS.Timeout> = {};
 
@@ -257,10 +260,18 @@ io.on('connection', (socket: AuthenticatedSocket) => {
                 console.error("Failed to decrypt PQC code-change packet:", err);
                 return;
             }
+        } else if (socket.data.pqcSecret) {
+            // Reject plaintext downgrade once a PQC session key has been established
+            console.warn(`Rejected plaintext code-change on PQC-protected socket ${socket.id}`);
+            return;
         }
 
         const safeFilename = sanitizeFilename(filename);
         if (!safeFilename || typeof code !== "string") return;
+        if (Buffer.byteLength(code, "utf8") > MAX_CODE_SIZE_BYTES) {
+            socket.emit("room-error", { message: "File exceeds maximum allowed size (200 KB)." });
+            return;
+        }
 
         // Re-encrypt individually for each peer using their own unique PQC session key
         const roomSocketIds = io.sockets.adapter.rooms.get(roomId) || new Set<string>();
@@ -307,6 +318,13 @@ io.on('connection', (socket: AuthenticatedSocket) => {
         if (!safeFilename) return;
 
         try {
+            const existingRoom = await Room.findOne({ roomId }).select("files.name");
+            if (!existingRoom) return;
+            if ((existingRoom.files?.length || 0) >= MAX_FILES_PER_ROOM) {
+                socket.emit("room-error", { message: `Maximum file limit (${MAX_FILES_PER_ROOM}) reached for this workspace.` });
+                return;
+            }
+
             const newFile = { name: safeFilename, content: "", language: String(language || "javascript").slice(0, 30) };
             const room = await Room.findOneAndUpdate(
                 { roomId, "files.name": { $ne: safeFilename } },

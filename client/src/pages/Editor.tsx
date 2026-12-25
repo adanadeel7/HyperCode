@@ -39,7 +39,10 @@ interface FileDeletedPayload {
 }
 
 interface ExecuteResponse {
+  success?: boolean;
   output?: string;
+  error?: string;
+  message?: string;
 }
 
 interface SocketInstance {
@@ -61,11 +64,11 @@ function Editor() {
   const pqcKeyRef = useRef<CryptoKey | null>(null);
   const [pqcActive, setPqcActive] = useState<boolean>(false);
 
-  const { id } = useParams<{ id: string }>(); 
+  const { roomId: paramRoomId } = useParams<{ roomId: string }>();
   const location = useLocation();
-  const passedState = (location.state as LocationState) || {}; 
+  const passedState = (location.state as LocationState) || {};
 
-  const [roomId] = useState<string>(id || passedState.room || "ALPHA-9");
+  const [roomId] = useState<string>(paramRoomId || passedState.room || "ALPHA-9");
   const [currentUserName] = useState<string>(passedState.userName || "Adan Adeel");
   const [isCopied, setIsCopied] = useState<boolean>(false);
   const [clients, setClients] = useState<Client[]>([]);
@@ -457,6 +460,12 @@ function Editor() {
       });
 
       const data = (await response.json()) as ExecuteResponse;
+
+      if (!response.ok || data.error) {
+        const errMsg = data.error || data.message || `Execution failed (HTTP ${response.status})`;
+        setTerminalLogs((prev) => [...prev, `[Execution Error]: ${errMsg}`]);
+        return;
+      }
 
       if (data.output) {
         const cleanLogs = data.output.trim().split("\n");

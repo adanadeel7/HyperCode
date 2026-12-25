@@ -49,6 +49,10 @@ const createRoomSchema = z.object({
     .optional(),
 });
 
+const inviteRoomMemberSchema = z.object({
+  email: z.string().trim().email("Invalid collaborator email address"),
+});
+
 export {
   registerSchema,
   loginSchema,
@@ -56,4 +60,5 @@ export {
   resetPasswordSechma,
   updateEditorSettingsSchema,
   createRoomSchema,
+  inviteRoomMemberSchema,
 };

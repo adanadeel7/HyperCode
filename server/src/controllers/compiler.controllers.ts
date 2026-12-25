@@ -1,146 +1,107 @@
 import { Request, Response } from "express";
-import fs from "fs";
 import path from "path";
-import { v4 as uuidv4 } from "uuid";
-import { exec } from "child_process";
 
 const ALLOWED_EXTENSIONS = new Set(["js", "py", "cpp", "html", "css"]);
 
-const DANGEROUS_PATTERNS: Record<string, RegExp[]> = {
-    js: [
-        /\bchild_process\b/i,
-        /\bprocess\s*\.\s*(env|exit|kill|abort|chdir)\b/i,
-        /\brequire\s*\(\s*['"](fs|net|http|https|dgram|dns|tls)['"]\s*\)/i,
-        /\bimport\s+.*['"](fs|child_process|net|http|https)['"]/i,
-    ],
-    py: [
-        /\b(import\s+os|from\s+os\s+import)\b/i,
-        /\b(import\s+subprocess|from\s+subprocess\s+import)\b/i,
-        /\b(import\s+sys|from\s+sys\s+import)\b/i,
-        /\b(import\s+shutil|from\s+shutil\s+import)\b/i,
-        /\b__import__\s*\(\s*['"](os|subprocess|sys|shutil)['"]\s*\)/i,
-    ],
-    cpp: [
-        /\bsystem\s*\(/i,
-        /\bfork\s*\(/i,
-        /\bexec(l|lp|le|v|vp|vpe)?\s*\(/i,
-    ]
-};
-
 async function codeExecution(req: Request, res: Response) {
-    const { code, filename } = req.body;
+  const { code, filename } = req.body || {};
 
-    if (!code || typeof code !== "string") {
-        return res.status(400).json({
-            error: "No code provided for execution.",
-        });
-    }
+  if (!code || typeof code !== "string") {
+    return res.status(400).json({
+      success: false,
+      error: "No code provided for execution.",
+    });
+  }
 
-    if (code.length > 50000) {
-        return res.status(400).json({
-            error: "Code payload exceeds maximum size limit (50KB).",
-        });
-    }
+  if (code.length > 50_000) {
+    return res.status(400).json({
+      success: false,
+      error: "Code payload exceeds maximum size limit (50KB).",
+    });
+  }
 
-    const safeBasename = path.basename(filename || "main.js").replace(/[^a-zA-Z0-9._-]/g, "");
-    const ext = safeBasename.split(".").pop()?.toLowerCase() || "js";
+  const safeBasename = path
+    .basename(String(filename || "main.js"))
+    .replace(/[^a-zA-Z0-9._-]/g, "");
+  const ext = safeBasename.split(".").pop()?.toLowerCase() || "js";
 
-    if (!ALLOWED_EXTENSIONS.has(ext)) {
-        return res.status(400).json({
-            error: `Unsupported language extension '.${ext}'. Allowed extensions: js, py, cpp, html, css.`,
-        });
-    }
+  if (!ALLOWED_EXTENSIONS.has(ext)) {
+    return res.status(400).json({
+      success: false,
+      error: `Unsupported language extension '.${ext}'. Allowed extensions: js, py, cpp, html, css.`,
+    });
+  }
 
-    if (ext === "html" || ext === "css") {
-        return res.json({
-            success: true,
-            output: "[System]: Live preview rendered successfully.",
-        });
-    }
+  if (ext === "html" || ext === "css") {
+    return res.json({
+      success: true,
+      output: "[System]: Live preview rendered successfully.",
+    });
+  }
 
-    // Inspect code for dangerous system invocations
-    const patterns = DANGEROUS_PATTERNS[ext] || [];
-    for (const pattern of patterns) {
-        if (pattern.test(code)) {
-            return res.json({
-                success: false,
-                output: "[Security Alert]: Potentially hazardous system operations or restricted libraries detected. Execution halted.",
-            });
-        }
-    }
+  const runnerUrl = (process.env.RUNNER_URL || "").replace(/\/$/, "");
+  const runnerApiKey = process.env.RUNNER_API_KEY || "";
 
-    const tmpDir = path.join(process.cwd(), "tmp");
-    if (!fs.existsSync(tmpDir)) {
-        fs.mkdirSync(tmpDir, { recursive: true });
-    }
+  // Fail closed: never execute untrusted code on the main server that holds .env secrets
+  if (!runnerUrl || !runnerApiKey) {
+    console.error(
+      "Code execution blocked: RUNNER_URL or RUNNER_API_KEY is not configured."
+    );
+    return res.status(503).json({
+      success: false,
+      error:
+        "Code execution service is not configured yet. Set RUNNER_URL and RUNNER_API_KEY on the backend.",
+    });
+  }
 
-    const runnerFilename = `runner_${uuidv4()}.${ext}`;
-    const filepath = path.join(tmpDir, runnerFilename);
-    const binaryPath = ext === "cpp" ? filepath.replace(".cpp", process.platform === "win32" ? ".exe" : ".out") : "";
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 22_000);
 
-    const cleanup = () => {
-        try {
-            if (fs.existsSync(filepath)) fs.unlinkSync(filepath);
-            if (binaryPath && fs.existsSync(binaryPath)) fs.unlinkSync(binaryPath);
-        } catch {
-            // Ignore cleanup errors
-        }
+  try {
+    const runnerResponse = await fetch(`${runnerUrl}/run`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-internal-api-key": runnerApiKey,
+      },
+      body: JSON.stringify({ code, filename: safeBasename }),
+      signal: controller.signal,
+    });
+
+    const data = (await runnerResponse.json().catch(() => ({}))) as {
+      success?: boolean;
+      output?: string;
+      error?: string;
     };
 
-    try {
-        fs.writeFileSync(filepath, code, { encoding: "utf8", mode: 0o600 });
-
-        let command = "";
-        switch (ext) {
-            case "js":
-                command = `node "${filepath}"`;
-                break;
-            case "py":
-                command = `python "${filepath}"`;
-                break;
-            case "cpp":
-                command = `g++ "${filepath}" -o "${binaryPath}" && "${binaryPath}"`;
-                break;
-            default:
-                command = `node "${filepath}"`;
-                break;
-        }
-
-        exec(
-            command,
-            {
-                timeout: 5000,
-                maxBuffer: 1024 * 512,
-                killSignal: "SIGKILL",
-            },
-            (error, stdout, stderr) => {
-                cleanup();
-
-                if (error && error.killed) {
-                    return res.json({
-                        success: false,
-                        output: "[Execution Error]: Process exceeded maximum 5-second safety timeout limit.",
-                    });
-                }
-
-                if (stderr) {
-                    return res.json({
-                        success: false,
-                        output: stderr.slice(0, 4000),
-                    });
-                }
-
-                return res.json({
-                    success: true,
-                    output: (stdout || "[Success]: Process executed cleanly with no output streams.").slice(0, 8000),
-                });
-            }
-        );
-    } catch (err) {
-        cleanup();
-        const errorMessage = err instanceof Error ? err.message : String(err);
-        return res.status(500).json({ error: errorMessage });
+    if (!runnerResponse.ok) {
+      return res.status(runnerResponse.status).json({
+        success: false,
+        error: data.error || "Execution runner returned an error.",
+      });
     }
+
+    return res.status(200).json({
+      success: Boolean(data.success),
+      output: data.output,
+      error: data.error,
+    });
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      return res.status(504).json({
+        success: false,
+        error: "Execution service timed out. Please try again.",
+      });
+    }
+
+    console.error("Failed to reach execution runner:", err);
+    return res.status(502).json({
+      success: false,
+      error: "Could not reach the code execution service.",
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 export default codeExecution;

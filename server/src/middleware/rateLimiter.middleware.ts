@@ -30,4 +30,15 @@ const otpLimiter = rateLimit({
   },
 });
 
-export { executeLimiter, authLimiter, otpLimiter };
+const roomLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many workspace requests. Please slow down and try again shortly.",
+  },
+});
+
+export { executeLimiter, authLimiter, otpLimiter, roomLimiter };
