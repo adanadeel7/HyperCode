@@ -21,6 +21,7 @@ import {
   PanelLeftOpen,
   RefreshCw,
   X,
+  UserPlus,
 } from "lucide-react";
 import { gsap } from "gsap";
 import { useLocation, useParams, useNavigate } from "react-router-dom";
@@ -103,6 +104,9 @@ function Editor() {
   
   const [newFileName, setNewFileName] = useState<string>("");
   const [showNewFileInput, setShowNewFileInput] = useState<boolean>(false);
+  const [showInviteInput, setShowInviteInput] = useState<boolean>(false);
+  const [inviteEmail, setInviteEmail] = useState<string>("");
+  const [isInviting, setIsInviting] = useState<boolean>(false);
 
   const [terminalLogs, setTerminalLogs] = useState<string[]>([
     `[System]: Terminal session initialized for developer: ${passedState.userName || "Adan Adeel"}`
@@ -483,6 +487,39 @@ function Editor() {
     setNewFileName("");
     setShowNewFileInput(false);
     toast.success(`File "${newFileName}" created!`);
+  };
+
+  const handleInviteMember = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const trimmedEmail = inviteEmail.trim();
+    if (!trimmedEmail) return;
+
+    setIsInviting(true);
+    try {
+      const res = await fetch(`${backendUrl}/api/rooms/${roomId}/members`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: trimmedEmail }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        toast.success(data.message || "Collaborator invited!");
+        setTerminalLogs((prev) => [
+          ...prev,
+          `[System]: Added collaborator ${trimmedEmail} to workspace #${roomId}.`,
+        ]);
+        setInviteEmail("");
+        setShowInviteInput(false);
+      } else {
+        toast.error(data.message || "Failed to invite collaborator");
+      }
+    } catch (err) {
+      console.error("Failed to invite collaborator:", err);
+      toast.error("Error connecting to server");
+    } finally {
+      setIsInviting(false);
+    }
   };
 
   const handleDeleteFile = (e: React.MouseEvent<HTMLButtonElement>, filename: string) => {
@@ -931,10 +968,43 @@ function Editor() {
                     </div>
 
                     <div className="p-4 border-b border-slate-200/60 dark:border-[#3a494a]/40 bg-slate-50 dark:bg-[#0f172a]/20">
-                      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-slate-400 dark:text-[#808e93] mb-2.5 px-2">
-                        <Users className="w-3 h-3 text-cyan-600 dark:text-[#00dce5]" />
-                        <span>Active Peers ({clients.length})</span>
+                      <div className="flex items-center justify-between text-[10px] uppercase tracking-widest text-slate-400 dark:text-[#808e93] mb-2.5 px-2">
+                        <div className="flex items-center gap-1.5">
+                          <Users className="w-3 h-3 text-cyan-600 dark:text-[#00dce5]" />
+                          <span>Active Peers ({clients.length})</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowInviteInput(!showInviteInput)}
+                          title="Invite Collaborator by Email"
+                          className="text-cyan-600 dark:text-[#63f7ff] hover:text-slate-900 dark:hover:text-[#e9feff] transition-colors cursor-pointer"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                        </button>
                       </div>
+
+                      {showInviteInput && (
+                        <form onSubmit={handleInviteMember} className="px-2 pb-3 flex gap-1.5">
+                          <input
+                            type="email"
+                            autoFocus
+                            required
+                            placeholder="friend@email.com"
+                            value={inviteEmail}
+                            onChange={(e) => setInviteEmail(e.target.value)}
+                            disabled={isInviting}
+                            className="flex-1 min-w-0 bg-white dark:bg-[#0b1324] text-[11px] text-slate-900 dark:text-[#e9feff] px-2 py-1 rounded border border-slate-200 dark:border-[#3a494a] focus:outline-none focus:border-cyan-500 dark:focus:border-[#63f7ff] font-mono"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isInviting}
+                            className="px-2 py-1 rounded bg-[#00dce5] text-[#003739] text-[10px] font-bold uppercase hover:bg-[#63f7ff] transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {isInviting ? "..." : "Add"}
+                          </button>
+                        </form>
+                      )}
+
                       <div className="space-y-1.5 max-h-32 overflow-y-auto px-2">
                         {clients.map((peer) => (
                           <div key={peer.socketId} className="flex items-center gap-2 text-[12px]">
